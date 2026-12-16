@@ -881,7 +881,7 @@ function drawToday(r) {
       '<button class="btn ghost" id="tPrev">◀ Previous day</button><button class="btn ghost" id="tNext"' + (r.date >= r.today ? ' disabled' : '') + '>Next day ▶</button>' +
       '<button class="btn ghost" id="tToday">Today</button>' +
       '<div class="f"><label>Search</label><input id="tQ" placeholder="Name, ID, dept, place" value="' + esc(UI.q) + '"></div><span class="sp"></span>' +
-      '<button class="btn ghost" id="tCsv">Export Excel</button><button class="btn" id="tAdd">+ Add / correct attendance</button></div>' +
+      '<button class="btn ghost" id="tCsv">Export Excel</button><button class="btn ghost" id="tLv" title="Record leave without an application">+ Mark leave</button><button class="btn" id="tAdd">+ Add / correct attendance</button></div>' +
       '<p class="mut" style="margin:-4px 0 12px">' + esc(dd(r.date) + ', ' + r.day + ' · ' + r.dayType) + '</p>' +
       '<div class="tiles">' + tiles.map(function (t) { return '<div class="tile click' + (f === t[0] ? ' sel' : '') + '" data-f="' + t[0] + '"><b>' + t[1] + '</b><span>' + t[2] + '</span></div>'; }).join('') + '</div>' +
       table('tTable', [
@@ -896,7 +896,7 @@ function drawToday(r) {
         { h: 'Mode', v: function (x) { return x.mode || ''; } },
         { h: 'Place', v: function (x) { return x.place || ''; } },
         { h: 'Remarks', v: function (x) { return x.remarks || ''; }, html: function (x) { return '<span class="sm mut">' + esc(x.remarks || '') + '</span>'; } },
-        { h: '', html: function (x) { return x.state === 'Off' && !x.inTime ? '' : '<button class="btn ghost sm" data-edit="' + esc(x.empId) + '">' + (x.inTime ? 'Edit' : 'Add') + '</button>'; }, cls: 'act' }
+        { h: '', html: function (x) { return (!x.inTime && (x.state === 'Absent' || x.state === 'Not marked') ? '<button class="btn ghost sm" data-mlv="' + esc(x.empId) + '" title="Mark leave for this day">Mark leave</button>' : '') + (x.state === 'Off' && !x.inTime ? '' : '<button class="btn ghost sm" data-edit="' + esc(x.empId) + '">' + (x.inTime ? 'Edit' : 'Add') + '</button>'); }, cls: 'act' }
       ], rows, 'No employees match');
     $('view').innerHTML = html;
     $('tDate').onchange = function () { if (this.value) { UI.date = this.value; RENDER.today(); } };
@@ -906,12 +906,18 @@ function drawToday(r) {
     searchBox('tQ', function () { drawToday(r); });
     $('view').querySelectorAll('.tile[data-f]').forEach(function (t) { t.onclick = function () { UI.filter = t.dataset.f; drawToday(r); }; });
     $('tAdd').onclick = function () { editAttendance({ date: r.date }); };
+    $('tLv').onclick = function () { markLeave({ from: r.date, to: r.date }); };
     $('tCsv').onclick = function () {
       downloadCsv('Attendance ' + dd(r.date), [['Date', 'EmpID', 'Name', 'Department', 'State', 'Status', 'In', 'Out', 'Hours', 'Mode', 'Place', 'Remarks']].concat(rows.map(function (x) {
         return [dd(r.date), x.empId, x.name, x.dept, x.state, x.status, x.inTime, x.outTime, x.hours, x.mode, x.place, x.remarks];
       })));
     };
     wireRowLinks(function (empId) { var x = r.rows.filter(function (y) { return y.empId === empId; })[0]; editAttendance({ empId: empId, date: r.date, inTime: x.inTime, outTime: x.outTime, place: x.place, exists: !!x.inTime }); });
+    var rowClick = $('view').onclick;
+    $('view').onclick = function (ev) {
+      var m = ev.target.closest('[data-mlv]'); if (m) { markLeave({ empId: m.dataset.mlv, from: r.date, to: r.date }); return; }
+      rowClick.call(this, ev);
+    };
   }
 }
 /** Live search box: keeps focus and caret while the table redraws. */
@@ -941,13 +947,14 @@ function editAttendance(o) {
     '<div class="hint">Late / Half Day and hours are worked out from the times and your settings. The record is marked "' + (o.exists ? 'Edited' : 'Added') + ' by ' + esc(S.user.name) + '". Leave check-out empty if the person has not left yet.</div>';
   if (o.empId && !activeEmps().some(function (e) { return e.empId === o.empId; })) html = html.replace('</select>', '<option selected value="' + esc(o.empId) + '">' + esc(o.empId) + '</option></select>');
   modal(o.exists ? 'Correct attendance' : 'Add attendance', html, {
-    left: o.exists ? '<button class="btn red" id="aDel">Delete record</button>' : '',
+    left: o.exists ? '<button class="btn red" id="aDel">Delete record</button>' : '<button class="btn ghost" id="aLv" title="The person was on leave: record leave instead of attendance">Mark leave instead</button>',
     save: function () {
       var emp = o.empId || val('aEmp');
       if (!emp) throw new Error('Choose the employee');
       return api('saveAttendance', { empId: emp, date: val('aDate'), inTime: val('aIn'), outTime: val('aOut'), place: val('aPlace') }).then(function (d) { return d.message; });
     }
   });
+  if (!o.exists) $('aLv').onclick = function () { markLeave({ empId: o.empId || val('aEmp'), from: val('aDate') || o.date, to: val('aDate') || o.date }); };
   if (o.exists) $('aDel').onclick = function () {
     confirmBox('Delete attendance record', 'Delete the attendance record of <b>' + esc(o.empId) + '</b> on <b>' + dd(o.date) + '</b>? This removes the row from the sheet.', 'Delete', function () {
       return api('deleteAttendance', { empId: o.empId, date: o.date }).then(function (d) { return d.message; });
@@ -2004,7 +2011,7 @@ RENDER.employees = function () {
       { h: 'Shift', v: function (e) { return shiftText(e); } },
       { h: 'Weekly off', v: function (e) { return e.weeklyOff || ''; }, html: function (e) { return e.weeklyOff ? esc(e.weeklyOff === 'None' ? 'No weekly off' : e.weeklyOff.replace(/,/g, ', ')) : '<span class="mut">' + esc((S.data.settings || {}).WeeklyOff || '-') + ' (company)</span>'; } },
       { h: 'Phone', v: function (e) { return e.phoneLocked ? 1 : 0; }, html: function (e) { return e.phoneLocked ? 'Locked to a phone' : '<span class="mut">Not signed in yet</span>'; } },
-      { h: '', cls: 'act', html: function (e) { return (e.phoneLocked ? '<button class="btn ghost sm" data-reset="' + esc(e.empId) + '">Reset phone</button>' : '') + '<button class="btn ghost sm" data-bal="' + esc(e.empId) + '">Leave balance</button><button class="btn ghost sm" data-mark="' + esc(e.empId) + '">Mark leave</button><button class="btn sm" data-edit="' + esc(e.empId) + '">Edit</button>'; } }
+      { h: '', cls: 'act', html: function (e) { return (e.phoneLocked ? '<button class="btn ghost sm" data-reset="' + esc(e.empId) + '">Reset phone</button>' : '') + '<button class="btn ghost sm" data-bal="' + esc(e.empId) + '">Leave balance</button><button class="btn sm" data-edit="' + esc(e.empId) + '">Edit</button>'; } }
     ], list, 'No employees') + '<p class="mut sm">' + act + ' active of ' + total + '. Employees are never deleted; set them inactive so their history stays.</p>';
   searchBox('eQ', RENDER.employees);
   $('eIn').onchange = function () { UI.empInactive = this.checked; RENDER.employees(); };
