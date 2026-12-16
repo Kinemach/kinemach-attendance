@@ -236,6 +236,7 @@ table.rp-tbl tr:nth-child(even) td{background:#f1f3f6}
   </aside>
   <div class="main">
     <div class="top"><h2 id="title"></h2><span id="topActions"></span>
+      <button class="btn hide" id="syncNow" title="Read the biometric machines now and send new punches">Sync now</button>
       <button class="btn ghost" id="openSheet" title="Open the Google Sheet in your browser">Open Google Sheet</button>
       <button class="btn ghost" id="refresh" title="Reload (F5)">Refresh</button></div>
     <div id="view"></div>
@@ -565,6 +566,7 @@ function drawNav() {
 }
 $('nav').onclick = function (ev) { var b = ev.target.closest('button[data-v]'); if (b) go(b.dataset.v); };
 $('refresh').onclick = function () { reload(true); };
+$('syncNow').onclick = syncNow;
 $('openSheet').onclick = function () { if (S.sheetUrl) window.open(S.sheetUrl, '_blank'); else toast('Update the backend (Code.gs) to enable this button, or open the sheet from Google Drive.', true); };
 
 function startApp() {
@@ -573,6 +575,7 @@ function startApp() {
   $('sbUser').textContent = S.user.name + ' (' + S.user.empId + ')';
   document.title = (S.company ? S.company + ' - ' : '') + 'Attendance Admin';
   $('openSheet').classList.toggle('hide', limited());
+  syncBtn(); if (agentOn() && !limited()) agentStatus().then(function (st) { if (st && st.busy) watchSync(); });
   if (limited()) { var vs = views(); if (!vs.some(function (g) { return g[1].some(function (x) { return x[0] === S.view; }); })) S.view = vs.length ? vs[0][1][0][0] : 'approvals'; } else if (S.view === 'approvals' && S.user.role !== 'director') S.view = 'leaves';
   loadData().then(function () { go(S.view); }).catch(function (e) { $('view').innerHTML = '<div class="note">' + esc(e.message) + '</div>'; });
 }
@@ -634,7 +637,182 @@ function mapLink(lat, lng) { return lat && lng ? '<a href="https://www.google.co
 var RENDER = {};
 var UI = { salMonth: '', rateFrom: '', rateTo: '', rateGroup: '', rateView: '', date: '', month: '', filter: 'all', q: '', recFrom: '', recTo: '', recEmp: '', leaveQ: '', leaveStatus: '', regTimes: false, empInactive: false, holYear: '' };
 
-/* ------------------------------------------------------------ Biometric sync status */
+/* ------------------------------------------------------------ Biometric sync
+   The PC install runs a small background service (sync/bio_sync.py --agent) on 127.0.0.1.
+   It writes admin/agent.js with its port and key, so only this app can use it.
+   Sync now, machine status and the machine list come from it; the cards below them come
+   from the Google sheet (bioStatus). On the web admin (no agent.js) only the sheet part shows. */
+var AG = { st: null, err: '', timer: null, wasBusy: false, showSignin: false };
+function agentOn() { return !!(window.KM_AGENT && window.KM_AGENT.key); }
+function agent(action, data) {
+  if (!agentOn()) return Promise.reject(new Error('Sync now and machine settings are only in the admin app installed on a PC (Kinemach-Attendance-PC-Setup.exe).'));
+  var body = JSON.stringify(Object.assign({ action: action, key: window.KM_AGENT.key }, data || {}));
+  return fetch('http://127.0.0.1:' + (window.KM_AGENT.port || 47474) + '/', { method: 'POST', body: body })
+    .then(function (r) { return r.json(); }, function () {
+      var e = new Error('The biometric sync service on this PC is not running. Windows starts it within 5 minutes; if it stays off, run Kinemach-Attendance-PC-Setup.exe again. (If the browser asked to allow access to devices on your network, click Allow.)');
+      e.down = true; throw e;
+    })
+    .then(function (j) { if (!j.ok) throw new Error(j.error || 'Something went wrong'); return j.data; });
+}
+function agentStatus() {
+  return agent('status').then(function (st) { AG.st = st; AG.err = ''; syncBtn(); return st; }, function (e) { AG.st = null; AG.err = e.message; syncBtn(); return null; });
+}
+function syncBtn() {
+  var b = $('syncNow'); if (!b) return;
+  b.classList.toggle('hide', !agentOn() || limited());
+  var busyNow = !!(AG.st && AG.st.busy);
+  b.disabled = busyNow; b.textContent = busyNow ? 'Syncing…' : 'Sync now';
+}
+function syncNow() {
+  return agent('sync').then(function (d) {
+    AG.st = d.status; toast(d.started ? 'Sync started: reading the biometric machine…' : 'A sync is already running.');
+    syncBtn(); drawPc(); watchSync();
+  }).catch(function (e) { toast(e.message, true); });
+}
+/** Polls the service while a sync runs, then shows the result and refreshes the page. */
+function watchSync() {
+  clearTimeout(AG.timer);
+  if (!AG.st || !AG.st.busy) return;
+  AG.wasBusy = true;
+  AG.timer = setTimeout(function () {
+    agentStatus().then(function (st) {
+      drawPc();
+      if (st && st.busy) return watchSync();
+      AG.wasBusy = false;
+      var lr = st && st.lastRun;
+      if (lr) toast(lr.ok ? 'Sync finished: ' + lr.message : (lr.partial ? 'Sync finished, but ' : 'Sync failed: ') + lr.message, !lr.ok);
+      if (S.token && ['biometric', 'today', 'records', 'register'].indexOf(S.view) >= 0) reload();
+    });
+  }, 2000);
+}
+function agoIso(s) { return agoText(String(s || '').slice(0, 19)); }
+function connTag(d) {
+  if (!d.checked) return '<span class="tag">Not checked yet</span>';
+  return (d.ok ? '<span class="tag ok">Connected</span>' : '<span class="tag bad">Not reachable</span>') +
+    ' <span class="muted sm">' + esc(agoIso(d.checked).text) + '</span>';
+}
+function drawPc() {
+  var box = $('bioPc'); if (!box) return;
+  if (!agentOn()) { box.innerHTML = ''; return; }
+  var st = AG.st;
+  if (!st) {
+    box.innerHTML = '<div class="card"><h3>Biometric machines (this PC) <span class="tag bad">Sync service not running</span></h3>' +
+      '<div class="note" style="margin:0 0 10px">' + esc(AG.err) + '</div><button class="btn ghost" id="pcRetry">Try again</button></div>';
+    $('pcRetry').onclick = function () { agentStatus().then(drawPc); };
+    return;
+  }
+  var lr = st.lastRun, line;
+  if (st.busy) line = '<span class="tag info">Syncing</span> ' + esc(st.phase || 'Working…');
+  else if (lr) line = (lr.ok ? '<span class="tag ok">Last sync OK</span> ' : lr.partial ? '<span class="tag warn">Last sync: some machines not reached</span> ' : '<span class="tag bad">Last sync failed</span> ') +
+    esc(ddt(lr.time)) + ' <span class="muted">(' + esc(agoIso(lr.time).text) + ')</span> · ' + esc(lr.message);
+  else line = '<span class="muted">No sync from this PC since the service started.</span>';
+  var signin = '';
+  if (!st.configured || AG.showSignin) {
+    signin = '<div class="card" style="background:var(--pl)"><b>' + (st.configured ? 'Change the sync sign-in' : 'Turn on the sync on this PC') + '</b>' +
+      '<p class="muted sm" style="margin:4px 0 10px">The sync signs in to the attendance sheet with an admin ID and PIN, and then runs every 5 minutes while this PC is on, even when this app is closed.</p>' +
+      '<div class="bar"><div class="f"><label>Admin ID</label><input id="pcId" value="' + esc(st.adminId || (S.user && S.user.empId) || '') + '"></div>' +
+      '<div class="f"><label>PIN</label><input id="pcPin" type="password" autocomplete="off"></div>' +
+      '<button class="btn" id="pcSign">' + (st.configured ? 'Save' : 'Turn on sync') + '</button>' +
+      (st.configured ? '<button class="btn ghost" id="pcSignX">Cancel</button>' : '') + '</div><div class="err" id="pcErr"></div></div>';
+  }
+  var rows = (st.devices || []).map(function (d) {
+    var why = d.ok === false && d.error ? String(d.error).replace(/^.*: /, '') : '';
+    return '<tr><td><b>' + esc(d.name) + '</b>' + (d.importAll ? ' <span class="tag info" title="The first sync sends all punches stored in this machine">first sync: all punches</span>' : '') +
+      (d.serial ? '<div class="muted sm">' + esc(d.serial + (d.firmware ? ' · ' + d.firmware : '')) + '</div>' : '') + '</td>' +
+      '<td>' + esc(d.ip) + (d.port !== 4370 ? ':' + esc(d.port) : '') + '</td>' +
+      '<td title="' + esc(d.error || '') + '">' + connTag(d) + (why ? '<div class="hint">' + esc(why) + '</div>' : '') + '</td>' +
+      '<td class="r">' + esc(d.users === undefined ? '' : d.users) + '</td><td class="r">' + esc(d.records === undefined ? '' : d.records) + '</td>' +
+      '<td>' + esc(d.clock ? ddt(String(d.clock).slice(0, 19)) : '') + '</td><td>' + esc(d.newest ? ddt(d.newest) : '') + '</td>' +
+      '<td class="nowrap r"><button class="btn ghost sm" data-mcchk="' + esc(d.key) + '">Check</button> <button class="btn ghost sm" data-mcedit="' + esc(d.key) + '">Edit</button> <button class="btn ghost sm" data-mcdel="' + esc(d.key) + '" title="Remove">×</button></td></tr>';
+  }).join('');
+  box.innerHTML = '<div class="card"><h3>Biometric machines (this PC: ' + esc(st.pc) + ')</h3>' + signin +
+    '<div class="bar"><button class="btn" id="pcSync"' + (st.busy || !st.configured || !(st.devices || []).length ? ' disabled' : '') + '>' + (st.busy ? 'Syncing…' : 'Sync now') + '</button>' +
+    '<button class="btn ghost" id="pcCheck"' + ((st.devices || []).length ? '' : ' disabled') + '>Check connection</button>' +
+    '<button class="btn ghost" id="pcAdd">+ Add machine</button><span class="sp"></span>' +
+    '<button class="btn ghost" id="pcResend"' + (st.busy || !st.configured ? ' disabled' : '') + '>Send again from a date</button>' +
+    '<button class="btn ghost" id="pcLog">Sync log</button></div>' +
+    '<div style="margin-bottom:12px">' + line + '</div>' +
+    ((st.devices || []).length ?
+      '<div class="tw"><table class="t"><thead><tr><th>Machine (shown as place)</th><th>IP address</th><th>Connection</th><th class="r">Users</th><th class="r">Punches in machine</th><th>Machine clock</th><th>Newest punch sent</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+      : '<div class="empty">No machine added on this PC yet. Click "+ Add machine" and enter its IP address.</div>') +
+    '<div class="hint">' + (st.configured ? 'Signs in to the sheet as ' + esc(st.adminId) + ' · <a href="#" id="pcChange">change</a> · ' : '') +
+    'Syncs every 5 minutes while this PC is on' + (st.busy ? '' : ', next at ' + esc(String(st.nextRun || '').slice(11, 16))) + ' · service ' + esc(st.version) + '</div></div>';
+  $('pcSync').onclick = syncNow;
+  $('pcAdd').onclick = function () { machineForm(null); };
+  $('pcLog').onclick = showSyncLog;
+  $('pcResend').onclick = resendForm;
+  $('pcCheck').onclick = function () { checkMachines(''); };
+  if ($('pcChange')) $('pcChange').onclick = function (ev) { ev.preventDefault(); AG.showSignin = true; drawPc(); };
+  if ($('pcSignX')) $('pcSignX').onclick = function () { AG.showSignin = false; drawPc(); };
+  if ($('pcSign')) $('pcSign').onclick = function () {
+    var b = this; b.disabled = true; $('pcErr').textContent = '';
+    agent('signin', { webAppUrl: S.url, adminId: val('pcId'), pin: val('pcPin') }).then(function (s) {
+      AG.st = s; AG.showSignin = false; drawPc(); syncBtn(); toast('Sync is on for this PC.'); watchSync();
+    }).catch(function (e) { $('pcErr').textContent = e.message; b.disabled = false; });
+  };
+  box.querySelectorAll('[data-mcchk]').forEach(function (b) { b.onclick = function () { checkMachines(b.dataset.mcchk); }; });
+  box.querySelectorAll('[data-mcedit]').forEach(function (b) { b.onclick = function () { machineForm(st.devices.filter(function (d) { return d.key === b.dataset.mcedit; })[0]); }; });
+  box.querySelectorAll('[data-mcdel]').forEach(function (b) {
+    b.onclick = function () {
+      var d = st.devices.filter(function (x) { return x.key === b.dataset.mcdel; })[0];
+      confirmBox('Remove machine', 'Stop reading <b>' + esc(d.name) + '</b> (' + esc(d.ip) + ') from this PC? Punches already in the sheet stay.', 'Remove', function () {
+        return agent('removeDevice', { dev: d.key }).then(function (s) { AG.st = s; return 'Machine removed'; });
+      });
+    };
+  });
+}
+function checkMachines(key) {
+  busy(true);
+  return agent('check', { dev: key }).then(function (s) {
+    busy(false); AG.st = s; drawPc();
+    var bad = (s.devices || []).filter(function (d) { return (!key || d.key === key) && !d.ok; });
+    toast(bad.length ? 'Not reachable: ' + bad.map(function (d) { return d.name; }).join(', ') : 'Machine connected', !!bad.length);
+  }, function (e) { busy(false); toast(e.message, true); });
+}
+function machineForm(d) {
+  var isNew = !d; d = d || { name: '', ip: '', port: 4370, commKey: 0 };
+  var force = false;
+  var html = '<div class="two"><div><label>Machine IP address</label><input id="mcIp" value="' + esc(d.ip) + '" placeholder="e.g. 192.168.0.160"></div>' +
+    '<div><label>Name (shown as the place in attendance)</label><input id="mcName" value="' + esc(d.name) + '" placeholder="e.g. Factory gate biometric"></div></div>' +
+    '<div class="two"><div><label>Port</label><input id="mcPort" type="number" value="' + esc(d.port || 4370) + '"></div>' +
+    '<div><label>Comm key / password</label><input id="mcKey" type="number" value="' + esc(d.commKey || 0) + '"></div></div>' +
+    '<div class="hint">Find the IP on the machine under Menu > Comm. > Ethernet. Port is usually 4370 and the comm key 0. This PC must be on the same network as the machine.</div>' +
+    (isNew ? '<label style="display:flex;gap:8px;align-items:center;font-weight:400;font-size:13px;color:inherit;margin-top:12px"><input type="checkbox" id="mcAll" checked> On the first sync, send all punches already stored in this machine (punches already in the sheet are skipped)</label>' : '');
+  modal(isNew ? 'Add biometric machine' : 'Edit machine', html, {
+    saveText: isNew ? 'Connect and add' : 'Connect and save',
+    save: function () {
+      var req = { old: isNew ? '' : d.key, ip: val('mcIp'), name: val('mcName'), port: val('mcPort'), commKey: val('mcKey'), importAll: isNew ? $('mcAll').checked : false, skipTest: force };
+      busy(true);
+      return agent('saveDevice', req).then(function (s) {
+        busy(false); AG.st = s; syncBtn(); watchSync();
+        return isNew ? 'Machine added. ' + (s.configured ? 'It is being synced now.' : 'Turn on the sync to start sending punches.') : 'Machine saved';
+      }, function (e) {
+        busy(false);
+        if (/^NOCONNECT: /.test(e.message)) {
+          force = true; $('mSave').textContent = 'Save anyway';
+          throw new Error('Could not connect to the machine: ' + e.message.slice(11) + '. Check the IP, that the machine is on, and that this PC is on the same network. Click "Save anyway" to add it without checking.');
+        }
+        throw e;
+      });
+    }
+  });
+}
+function resendForm() {
+  modal('Send punches again', '<label>Send every punch stored in the machines from this date</label><input type="date" id="rsFrom" value="' + esc(today()) + '" max="' + esc(today()) + '">' +
+    '<div class="hint">Use this after you correct an employee\'s machine ID in Employees, or if punches are missing. Punches already in the sheet are skipped.</div>', {
+    saveText: 'Send again',
+    save: function () {
+      if (!val('rsFrom')) throw new Error('Pick a date');
+      return agent('resend', { from: val('rsFrom') }).then(function (d) { AG.st = d.status; syncBtn(); watchSync(); return d.started ? 'Sending again…' : 'A sync is already running. Try again when it finishes.'; });
+    }
+  });
+}
+function showSyncLog() {
+  agent('log', { lines: 150 }).then(function (d) {
+    modal('Sync log (this PC)', '<pre style="max-height:60vh;overflow:auto;font-size:12px;background:#f6f7f9;padding:10px;border-radius:8px;white-space:pre-wrap">' + esc(d.lines.slice().reverse().join('\n') || 'Empty') + '</pre>', { wide: true, noFocus: true });
+  }).catch(function (e) { toast(e.message, true); });
+}
+
 function agoText(stamp) {
   var m = String(stamp || '').match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/);
   if (!m) return { text: '', mins: Infinity };
@@ -644,32 +822,41 @@ function agoText(stamp) {
 }
 function ddt(stamp) { var p = String(stamp || '').split(' '); return p[0] ? dd(p[0]) + (p[1] ? ' ' + p[1].slice(0, 5) : '') : ''; }
 RENDER.biometric = function () {
-  return api('bioStatus').then(function (r) {
-    var pcs = r.pcs || [], newest = pcs.length ? agoText(pcs[0].time) : { text: '', mins: Infinity };
-    var health = !pcs.length ? '<span class="tag bad">No PC has synced yet</span>'
-      : newest.mins <= 15 && pcs[0].ok ? '<span class="tag ok">Working</span>'
-      : newest.mins <= 15 ? '<span class="tag bad">Last sync failed</span>'
-      : '<span class="tag warn">No sync for ' + esc(newest.text.replace(' ago', '')) + '</span>';
-    var rows = pcs.map(function (p) {
-      var a = agoText(p.time);
-      return '<tr><td><b>' + esc(p.pc) + '</b></td><td>' + esc(ddt(p.time)) + ' <span class="muted">(' + esc(a.text) + ')</span></td>' +
-        '<td>' + (p.ok ? '<span class="tag ok">OK</span>' : '<span class="tag bad">Error</span>') + '</td>' +
-        '<td>' + esc(p.message) + '</td><td class="r">' + esc(p.ok ? p.added : '') + '</td><td class="r">' + esc(p.machinePunches || '') + '</td>' +
-        '<td>' + esc(p.machineClock ? ddt(p.machineClock.slice(0, 19)) : '') + '</td><td class="muted">' + esc(p.version || '') + '</td></tr>';
-    }).join('');
-    $('view').innerHTML =
-      '<div class="card"><h3>Biometric machine sync ' + health + '</h3><div class="two">' +
-      '<div><label>Newest punch in the sheet</label><div><b>' + esc(ddt(r.lastPunch) || 'None yet') + '</b></div></div>' +
-      '<div><label>Punches stored in BioLog</label><div><b>' + esc(r.punchesStored) + '</b></div></div>' +
-      '<div><label>Machine history imported</label><div><b>' + (r.importDone ? 'Yes' : 'Not yet (the next sync imports it)') + '</b></div></div>' +
-      '<div><label>Machine IDs not in Employees (today)</label><div><b>' + esc((r.unknownToday || []).join(', ') || 'None') + '</b></div></div>' +
-      '</div><div class="hint">Every PC with the sync installed reads the machine every 5 minutes while it is on. Punches are never added twice.</div></div>' +
-      '<div class="card"><h3>PCs running the sync</h3>' + (pcs.length ?
-        '<div class="tw"><table class="t"><thead><tr><th>PC</th><th>Last run</th><th>Result</th><th>Details</th><th class="r">Added</th><th class="r">In machine</th><th>Machine clock</th><th>Version</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-        : '<div class="empty">No PC has reported yet. Install the sync with Kinemach-Attendance-PC-Setup.exe.</div>') + '</div>';
-  }).catch(function (e) {
-    if (/Unknown action/.test(e.message)) throw new Error('Update the Google script (Code.gs) to see the biometric sync status.');
-    throw e;
+  var sheet = api('bioStatus').catch(function (e) {
+    if (/Unknown action/.test(e.message)) e = new Error('Update the Google script (Code.gs) to see the biometric sync status.');
+    return { error: e.message };
+  });
+  return Promise.all([sheet, agentOn() ? agentStatus() : null]).then(function (res) {
+    var r = res[0];
+    var sheetHtml;
+    if (r.error) sheetHtml = '<div class="note">' + esc(r.error) + '</div>';
+    else {
+      var pcs = r.pcs || [], newest = pcs.length ? agoText(pcs[0].time) : { text: '', mins: Infinity };
+      var health = !pcs.length ? '<span class="tag bad">No PC has synced yet</span>'
+        : newest.mins <= 15 && pcs[0].ok ? '<span class="tag ok">Working</span>'
+        : newest.mins <= 15 ? '<span class="tag bad">Last sync failed</span>'
+        : '<span class="tag warn">No sync for ' + esc(newest.text.replace(' ago', '')) + '</span>';
+      var rows = pcs.map(function (p) {
+        var a = agoText(p.time);
+        return '<tr><td><b>' + esc(p.pc) + '</b></td><td>' + esc(ddt(p.time)) + ' <span class="muted">(' + esc(a.text) + ')</span></td>' +
+          '<td>' + (p.ok ? '<span class="tag ok">OK</span>' : '<span class="tag bad">Error</span>') + '</td>' +
+          '<td>' + esc(p.message) + '</td><td class="r">' + esc(p.ok ? p.added : '') + '</td><td class="r">' + esc(p.machinePunches || '') + '</td>' +
+          '<td>' + esc(p.machineClock ? ddt(p.machineClock.slice(0, 19)) : '') + '</td><td class="muted">' + esc(p.version || '') + '</td></tr>';
+      }).join('');
+      sheetHtml =
+        '<div class="card"><h3>Attendance sheet ' + health + '</h3><div class="two">' +
+        '<div><label>Newest punch in the sheet</label><div><b>' + esc(ddt(r.lastPunch) || 'None yet') + '</b></div></div>' +
+        '<div><label>Punches stored in BioLog</label><div><b>' + esc(r.punchesStored) + '</b></div></div>' +
+        '<div><label>Machine history imported</label><div><b>' + (r.importDone ? 'Yes' : 'Not yet (the next sync imports it)') + '</b></div></div>' +
+        '<div><label>Machine IDs not in Employees (today)</label><div><b>' + esc((r.unknownToday || []).join(', ') || 'None') + '</b></div></div>' +
+        '</div><div class="hint">Every PC with this admin app installed reads its machines every 5 minutes while it is on. Punches are never added twice.</div></div>' +
+        '<div class="card"><h3>PCs running the sync</h3>' + (pcs.length ?
+          '<div class="tw"><table class="t"><thead><tr><th>PC</th><th>Last run</th><th>Result</th><th>Details</th><th class="r">Added</th><th class="r">In machine</th><th>Machine clock</th><th>Version</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+          : '<div class="empty">No PC has reported yet. Add a machine above and turn on the sync.</div>') + '</div>';
+    }
+    $('view').innerHTML = (agentOn() ? '<div id="bioPc"></div>' : '<div class="note">Sync now, machine connection status and adding machines are in the admin app installed on a PC.</div>') + sheetHtml;
+    drawPc();
+    if (AG.st && AG.st.busy && !AG.wasBusy) watchSync();
   });
 };
 
@@ -783,7 +970,7 @@ function employeeMonth(empId, month) {
       r.days.map(function (x) {
         var canEdit = x.date <= r.today && x.kind !== '-';
         return '<tr><td>' + dd(x.date) + '</td><td>' + x.day + '</td><td>' + kindTag(x.kind) + (x.note ? ' <span class="sm mut">' + esc(x.note) + '</span>' : '') + '</td><td>' + esc(x.inTime || '') + '</td><td>' + esc(x.outTime || '') + '</td><td class="r">' + esc(x.hours || '') + '</td><td>' + esc(x.place || '') + '</td>' +
-          '<td class="act">' + (canEdit ? '<button class="btn ghost sm" data-d="' + x.date + '">' + (x.inTime ? 'Edit' : 'Add') + '</button>' : '') + '</td></tr>';
+          '<td class="act">' + (canEdit && !x.inTime && (x.kind === 'Absent' || x.kind === 'Not marked') ? '<button class="btn ghost sm" data-lv="' + x.date + '" title="Mark leave for this day">Leave</button>' : '') + (canEdit ? '<button class="btn ghost sm" data-d="' + x.date + '">' + (x.inTime ? 'Edit' : 'Add') + '</button>' : '') + '</td></tr>';
       }).join('') + '</tbody></table></div>';
     modal(r.employee.name + ' (' + r.employee.empId + ')' + (r.employee.dept ? ' · ' + r.employee.dept : ''), html, { wide: true, noFocus: true });
     $('emPrev').onclick = function () { employeeMonth(empId, addMonths(r.month, -1)); };
@@ -791,6 +978,9 @@ function employeeMonth(empId, month) {
     $('emCsv').onclick = function () {
       downloadCsv(r.employee.name + ' ' + r.month, [['Date', 'Day', 'Status', 'Note', 'In', 'Out', 'Hours', 'Place']].concat(r.days.map(function (x) { return [dd(x.date), x.day, x.kind, x.note, x.inTime, x.outTime, x.hours, x.place]; })));
     };
+    $('modal').querySelectorAll('[data-lv]').forEach(function (b) {
+      b.onclick = function () { markLeave({ empId: empId, from: b.dataset.lv, to: b.dataset.lv, back: function () { employeeMonth(empId, r.month); } }); };
+    });
     $('modal').querySelectorAll('[data-d]').forEach(function (b) {
       b.onclick = function () { var x = r.days.filter(function (y) { return y.date === b.dataset.d; })[0]; editAttendance({ empId: empId, date: x.date, inTime: x.inTime, outTime: x.outTime, place: x.place, exists: !!x.inTime }); };
     });
@@ -838,6 +1028,14 @@ function calInfo() {
   (S.data.holidays || []).forEach(function (h) { hol[h.date] = h.name; });
   var start = mins(s.OfficeStartTime);
   return { off: off, hol: hol, lateAfter: start < 0 ? -1 : start + (parseFloat(s.LateGraceMinutes) || 0) };
+}
+/** The calendar of one employee: their own weekly off (from adminMonth / history) when the backend sends one. */
+function calFor(C, emp) {
+  var w = emp && emp.weeklyOff;
+  if (!w) return C;
+  var off = {};
+  if (!/^none$/i.test(w)) String(w).split(',').forEach(function (d) { var i = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'].indexOf(d.trim().toLowerCase()); if (i >= 0) off[i] = 1; });
+  return { off: off, hol: C.hol, lateAfter: C.lateAfter };
 }
 function weekdayOf(d) { var p = d.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]).getDay(); }
 
@@ -917,7 +1115,7 @@ RENDER.register = function () {
 /** Adds dayInfo + totals to every employee of a month result. */
 function prepMonth(r) {
   var C = calInfo(), R = rules(), pen = penalties(r.month);
-  r.employees.forEach(function (e) { e.info = e.days.map(function (d) { return dayInfo(d, C, R); }); e.tot = monthTotals(e.info, R, pen[e.employee.empId]); });
+  r.employees.forEach(function (e) { e.C = calFor(C, e.employee); e.info = e.days.map(function (d) { return dayInfo(d, e.C, R); }); e.tot = monthTotals(e.info, R, pen[e.employee.empId]); });
   r.C = C; r.R = R;
   r.leaveCodes = {};
   (S.data.leaveTypes || []).forEach(function (t) { r.leaveCodes[leaveCode(t.type)] = t.type; });
@@ -951,7 +1149,7 @@ function drawRegister(r) {
     var name = '<a href="#" data-emp="' + esc(e.employee.empId) + '">' + esc(e.employee.name) + '</a> <span class="mut sm">' + esc(e.employee.empId) + '</span>' + (detail && e.employee.dept ? '<br><span class="mut sm">' + esc(e.employee.dept) + '</span>' : '');
     if (!detail) {
       return '<tr><td class="nm">' + name + '</td>' + e.days.map(function (d, i) {
-        var o = e.info[i], cls = (cellAttr(e, d) ? 'cell ' : '') + (KCLS[o.code] || (o.kind === 'Leave' ? 'k-LV' : '')) + (C.off[weekdayOf(d.date)] || C.hol[d.date] ? ' off' : '');
+        var o = e.info[i], cls = (cellAttr(e, d) ? 'cell ' : '') + (KCLS[o.code] || (o.kind === 'Leave' ? 'k-LV' : '')) + ((e.C || C).off[weekdayOf(d.date)] || C.hol[d.date] ? ' off' : '');
         return '<td class="' + cls + '" title="' + esc(tip(d, o)) + '"' + cellAttr(e, d) + '>' + esc(o.code) + (o.late ? '<sup class="lt">L</sup>' : '') + (o.inTime && !o.outTime && d.date < r.today ? '<sup style="color:var(--bad)">*</sup>' : '') + '</td>';
       }).join('') + sumCells(e.tot, 1, e) + '</tr>';
     }
@@ -959,7 +1157,7 @@ function drawRegister(r) {
       return '<tr class="' + (first ? 'blk' : '') + '">' + (first ? '<td class="nm" rowspan="5">' + name + '</td>' : '') + '<td class="rl">' + label + '</td>' +
         e.days.map(function (d, i) { var o = e.info[i]; return fn(d, o); }).join('') + (first ? sumCells(e.tot, 5, e) : '') + '</tr>';
     };
-    var plain = function (cls, txt, d, o) { return '<td class="' + cls + (C.off[weekdayOf(d.date)] || C.hol[d.date] ? ' off' : '') + '"' + cellAttr(e, d) + ' title="' + esc(tip(d, o)) + '">' + txt + '</td>'; };
+    var plain = function (cls, txt, d, o) { return '<td class="' + cls + ((e.C || C).off[weekdayOf(d.date)] || C.hol[d.date] ? ' off' : '') + '"' + cellAttr(e, d) + ' title="' + esc(tip(d, o)) + '">' + txt + '</td>'; };
     return row('Status', function (d, o) { return plain('cell st ' + (KCLS[o.code] || (o.kind === 'Leave' ? 'k-LV' : '')), esc(o.code), d, o); }, true) +
       row('In', function (d, o) { return plain('cell tm' + (o.late ? ' late' : ''), esc(o.inTime), d, o); }) +
       row('Out', function (d, o) { return plain('cell tm' + (o.inTime && !o.outTime && d.date < r.today ? ' miss' : ''), esc(o.outTime || (o.inTime && d.date < r.today ? '?' : '')), d, o); }) +
@@ -1081,7 +1279,7 @@ function statusReport(r, emps) {
   var rows = [], merges = [], heights = [];
   var cell = function (v, s) { return { v: v, s: s }; };
   var B = { border: 'thin', h: 'center', sz: 9 };
-  var offFill = function (d) { return C.hol[d.date] ? 'FDF2E0' : C.off[weekdayOf(d.date)] ? 'F3F4F6' : ''; };
+  var offFill = function (d, e) { return C.hol[d.date] ? 'FDF2E0' : ((e && e.C) || C).off[weekdayOf(d.date)] ? 'F3F4F6' : ''; };
   rows.push([cell((S.company || '') + ' · Monthly register', { b: true, sz: 14 })]); merges.push('A1:' + lastCol + '1');
   rows.push([cell(monthName(r.month) + '   (Work = up to ' + R.basicHours + ' h a day; OT = time above ' + R.basicHours + ' h when it is at least ' + R.otMinHours + ' h)', { b: true, sz: 11 })]); merges.push('A2:' + lastCol + '2');
   var h = [cell('Employee', st(B, { b: true, h: 'left', fill: 'F8FAFB' })), cell('', st(B, { fill: 'F8FAFB' }))];
@@ -1098,7 +1296,7 @@ function statusReport(r, emps) {
       row[0] = first ? cell(e.employee.name + '  ' + e.employee.empId + (e.employee.dept ? '\n' + e.employee.dept : ''), st(B, { h: 'left', v: 'top', wrap: true, b: true, top: 'medium' })) : cell('', st(B, edge));
       row[1] = cell(label, st(B, { h: 'left', color: '64748B', b: true, fill: 'F8FAFB', top: edge && 'medium' }));
       e.info.forEach(function (o, i) {
-        var d = e.days[i], base = st(B, { fill: offFill(d) || undefined, top: edge && 'medium' }), v = '', x = null;
+        var d = e.days[i], base = st(B, { fill: offFill(d, e) || undefined, top: edge && 'medium' }), v = '', x = null;
         if (li === 0) { v = o.code; x = CODE_STYLE[o.code] || (o.kind === 'Leave' ? { color: '1D4ED8', fill: 'F3F7FF' } : null); if (x) x = Object.assign({ b: true }, x); else x = { b: true }; }
         else if (li === 1) { v = o.inTime; if (o.late) x = { fill: 'FFF59D' }; }
         else if (li === 2) { if (o.outTime) v = o.outTime; else if (o.inTime && d.date < r.today) { v = '?'; x = { color: 'B91C1C', b: true }; } }
@@ -1189,15 +1387,16 @@ function drawLeaves(r) {
         { h: 'Reason', v: function (x) { return x.reason; } },
         { h: 'Applied on', v: function (x) { return x.appliedOn; } }
       ].concat(pending ? [{ h: 'Sent to', v: function (x) { return x.sentTo || ''; } }] : []).concat(pending ? [{ h: '', cls: 'act', html: function (x) { return '<button class="btn sm ghost" data-bal="' + esc(x.empId) + '">Balance</button><button class="btn green sm" data-ok="' + esc(x.id) + '">Approve</button><button class="btn red sm" data-no="' + esc(x.id) + '">Reject</button>'; } }]
-        : [{ h: 'Status', v: function (x) { return x.status; }, html: function (x) { return statusTag(x.status); } }, { h: 'Decided by', v: function (x) { return x.decidedBy || ''; } }]);
+        : [{ h: 'Status', v: function (x) { return x.status; }, html: function (x) { return statusTag(x.status); } }, { h: 'Decided by', v: function (x) { return x.decidedBy || ''; } },
+          { h: '', cls: 'act', html: function (x) { return x.status === 'Approved' ? '<button class="btn ghost sm" data-cancel="' + esc(x.id) + '" title="Cancel this leave; its days go back to the balance">Cancel</button>' : ''; } }]);
     };
     $('view').innerHTML = '<div class="card"><h3>Waiting for approval (' + r.pending.length + ')</h3>' + table('lvP', cols(true), r.pending, 'No pending requests') + '</div>' +
       '<div class="card"><h3>History</h3><div class="bar"><div class="f"><label>Search</label><input id="lvQ" value="' + esc(UI.leaveQ) + '" placeholder="Name, ID, type, reason"></div>' +
       '<div class="f"><label>Status</label><select id="lvS">' + ['', 'Approved', 'Rejected', 'Cancelled'].map(function (s) { return '<option value="' + s + '"' + (UI.leaveStatus === s ? ' selected' : '') + '>' + (s || 'All') + '</option>'; }).join('') + '</select></div><span class="sp"></span>' +
-      '<button class="btn ghost" id="lvCsv">Export Excel</button><button class="btn ghost" id="lvAdd" title="Leave is applied from the phone app">How to add leave</button></div>' + table('lvH', cols(false), hist, 'No leave history') + '</div>';
+      '<button class="btn ghost" id="lvCsv">Export Excel</button><button class="btn" id="lvAdd" title="Record leave for an employee without an application">+ Mark leave</button></div>' + table('lvH', cols(false), hist, 'No leave history') + '</div>';
     searchBox('lvQ', function () { drawLeaves(r); }, 'leaveQ');
     $('lvS').onchange = function () { UI.leaveStatus = this.value; drawLeaves(r); };
-    $('lvAdd').onclick = function () { modal('Adding leave', '<p>Employees apply for leave from the phone app, and you approve it here. To record leave for someone without the app, add a row in the Leaves tab of the Google Sheet with Status <b>Approved</b>, or set their remaining days under <b>Leave balances</b>.</p>'); };
+    $('lvAdd').onclick = function () { markLeave({}); };
     $('lvCsv').onclick = function () {
       downloadCsv('Leave history', [['LeaveID', 'EmpID', 'Name', 'Department', 'Type', 'From', 'To', 'Days', 'Reason', 'Status', 'AppliedOn', 'DecidedBy']].concat(r.pending.concat(hist).map(function (x) {
         return [x.id, x.empId, x.name, x.dept || '', x.type, dd(x.from), dd(x.to), x.days, x.reason, x.status, x.appliedOn, x.decidedBy];
@@ -1206,6 +1405,13 @@ function drawLeaves(r) {
     $('view').onclick = function (ev) {
       var a = ev.target.closest('[data-emp]'); if (a) { ev.preventDefault(); employeeMonth(a.dataset.emp, ''); return; }
       var b = ev.target.closest('[data-bal]'); if (b) { editBalances(b.dataset.bal); return; }
+      var cn = ev.target.closest('[data-cancel]'); if (cn) {
+        var y = r.recent.filter(function (z) { return z.id === cn.dataset.cancel; })[0];
+        confirmBox('Cancel leave', 'Cancel <b>' + esc(y.name) + '</b>\'s ' + esc(y.type) + ' from ' + dd(y.from) + ' to ' + dd(y.to) + ' (' + esc(y.days) + ' day(s))? The days go back to the balance and show as absent unless attendance is marked.', 'Cancel leave', function () {
+          return api('adminCancelLeave', { id: y.id }).then(function (d) { return d.message; });
+        });
+        return;
+      }
       var ok = ev.target.closest('[data-ok],[data-no]'); if (!ok) return;
       var id = ok.dataset.ok || ok.dataset.no, decision = ok.dataset.ok ? 'Approved' : 'Rejected', x = r.pending.filter(function (y) { return y.id === id; })[0];
       confirmBox(decision === 'Approved' ? 'Approve leave' : 'Reject leave', esc(decision === 'Approved' ? 'Approve' : 'Reject') + ' <b>' + esc(x.name) + '</b>\'s ' + esc(x.type) + ' from ' + dd(x.from) + ' to ' + dd(x.to) + ' (' + esc(x.days) + ' day(s))?<br><span class="mut sm">Reason: ' + esc(x.reason) + '</span>', decision === 'Approved' ? 'Approve' : 'Reject', function () {
@@ -1261,6 +1467,50 @@ function drawApprovals(r) {
     });
     if (decision === 'Approved') $('mSave').classList.replace('red', 'green');
   };
+}
+
+/* ------------------------------------------------------------ admin marks leave */
+/** Records leave for an employee directly: no application, no approval. It is saved as Approved. */
+function markLeave(o) {
+  o = o || {};
+  var emps = activeEmps().slice().sort(function (a, b) { return a.name.localeCompare(b.name); }), types = S.data.leaveTypes || [];
+  if (!types.length) { toast('Add leave types first (Manage > Leave types)', true); return; }
+  var t0 = o.from || today();
+  var html = '<p class="mut sm">For leave the employee did not apply for in the app. It is saved as approved straight away and taken from their balance. Weekly offs and holidays inside the dates are not counted.</p>' +
+    '<label>Employee</label><select id="mlE">' + (o.empId ? '' : '<option value="">Choose…</option>') + emps.map(function (u) { return '<option value="' + esc(u.empId) + '"' + (u.empId === o.empId ? ' selected' : '') + '>' + esc(u.name) + ' (' + esc(u.empId) + ')</option>'; }).join('') + '</select>' +
+    '<label>Leave type</label><select id="mlT">' + types.map(function (t) { return '<option value="' + esc(t.type) + '">' + esc(t.type) + '</option>'; }).join('') + '</select>' +
+    '<div class="two"><div><label>From</label><input type="date" id="mlF" value="' + esc(t0) + '"></div><div><label>To</label><input type="date" id="mlTo" value="' + esc(o.to || t0) + '"></div></div>' +
+    '<label>Reason / note (optional)</label><input id="mlR" maxlength="300" placeholder="e.g. Informed by phone">' +
+    '<div class="mut sm" id="mlBal" style="margin-top:8px"></div>';
+  var force = false;
+  modal('Mark leave', html, {
+    saveText: 'Mark leave',
+    save: function () {
+      var q = { empId: val('mlE'), type: val('mlT'), from: val('mlF'), to: val('mlTo') || val('mlF'), reason: val('mlR'), force: force };
+      if (!q.empId) throw new Error('Choose the employee');
+      return api('adminMarkLeave', q).then(function (d) {
+        if (o.back) setTimeout(o.back, 50);
+        return d.message;
+      }).catch(function (e) {
+        if (e.code === 'BALANCE' && !force) { force = true; $('mSave').textContent = 'Mark anyway'; $('mSave').classList.add('red'); }
+        throw e;
+      });
+    }
+  });
+  var showBal = function () {
+    force = false; $('mSave').textContent = 'Mark leave'; $('mSave').classList.remove('red');
+    var id = val('mlE'), ty = val('mlT'); $('mlBal').textContent = '';
+    if (!id) return;
+    api('adminBalances', { empId: id }).then(function (r) {
+      if (val('mlE') !== id || val('mlT') !== ty) return;
+      var b = r.balance.filter(function (x) { return x.type === ty; })[0];
+      if (b) $('mlBal').textContent = ty + ' in ' + r.year + ': ' + (b.remaining === null ? 'no limit' : b.remaining + ' day(s) left') + ' (used ' + b.used + (b.pending ? ', ' + b.pending + ' pending' : '') + ').';
+    }).catch(function () {});
+  };
+  $('mlE').onchange = showBal; $('mlT').onchange = showBal;
+  $('mlF').onchange = function () { if (!val('mlTo') || val('mlTo') < val('mlF')) $('mlTo').value = val('mlF'); force = false; };
+  $('mlTo').onchange = function () { force = false; };
+  showBal();
 }
 
 /* ------------------------------------------------------------ leave balances */
@@ -1744,17 +1994,19 @@ RENDER.employees = function () {
       { h: 'Role', v: function (e) { return e.role; }, html: function (e) { return (e.role === 'admin' ? '<span class="tag info">admin</span>' : e.role === 'director' ? '<span class="tag info">director</span>' : 'employee') + (e.accountant ? ' <span class="tag ok">accountant</span>' : ''); } },
       { h: 'Active', v: function (e) { return e.active ? 'Y' : 'N'; }, html: function (e) { return e.active ? '<span class="tag ok">Active</span>' : '<span class="tag">Inactive</span>'; } },
       { h: 'Join date', v: function (e) { return e.join || ''; }, html: function (e) { return dd(e.join); } },
+      { h: 'Weekly off', v: function (e) { return e.weeklyOff || ''; }, html: function (e) { return e.weeklyOff ? esc(e.weeklyOff === 'None' ? 'No weekly off' : e.weeklyOff.replace(/,/g, ', ')) : '<span class="mut">' + esc((S.data.settings || {}).WeeklyOff || '-') + ' (company)</span>'; } },
       { h: 'Phone', v: function (e) { return e.phoneLocked ? 1 : 0; }, html: function (e) { return e.phoneLocked ? 'Locked to a phone' : '<span class="mut">Not signed in yet</span>'; } },
-      { h: '', cls: 'act', html: function (e) { return (e.phoneLocked ? '<button class="btn ghost sm" data-reset="' + esc(e.empId) + '">Reset phone</button>' : '') + '<button class="btn ghost sm" data-bal="' + esc(e.empId) + '">Leave balance</button><button class="btn sm" data-edit="' + esc(e.empId) + '">Edit</button>'; } }
+      { h: '', cls: 'act', html: function (e) { return (e.phoneLocked ? '<button class="btn ghost sm" data-reset="' + esc(e.empId) + '">Reset phone</button>' : '') + '<button class="btn ghost sm" data-bal="' + esc(e.empId) + '">Leave balance</button><button class="btn ghost sm" data-mark="' + esc(e.empId) + '">Mark leave</button><button class="btn sm" data-edit="' + esc(e.empId) + '">Edit</button>'; } }
     ], list, 'No employees') + '<p class="mut sm">' + act + ' active of ' + total + '. Employees are never deleted; set them inactive so their history stays.</p>';
   searchBox('eQ', RENDER.employees);
   $('eIn').onchange = function () { UI.empInactive = this.checked; RENDER.employees(); };
   $('eAdd').onclick = function () { editEmployee(null); };
-  $('eCsv').onclick = function () { downloadCsv('Employees', [['EmpID', 'Name', 'Designation', 'Department', 'HOD of', 'Role', 'Active', 'JoinDate', 'PhoneLocked']].concat(list.map(function (e) { return [e.empId, e.name, e.designation || '', e.dept, (e.hodOf || []).join(', '), e.role, e.active ? 'Y' : 'N', dd(e.join), e.phoneLocked ? 'Y' : 'N']; }))); };
+  $('eCsv').onclick = function () { downloadCsv('Employees', [['EmpID', 'Name', 'Designation', 'Department', 'HOD of', 'Role', 'Active', 'JoinDate', 'WeeklyOff', 'PhoneLocked']].concat(list.map(function (e) { return [e.empId, e.name, e.designation || '', e.dept, (e.hodOf || []).join(', '), e.role, e.active ? 'Y' : 'N', dd(e.join), e.weeklyOff || 'Company: ' + ((S.data.settings || {}).WeeklyOff || ''), e.phoneLocked ? 'Y' : 'N']; }))); };
   $('view').onclick = function (ev) {
     var a = ev.target.closest('[data-emp]'); if (a) { ev.preventDefault(); employeeMonth(a.dataset.emp, ''); return; }
     var b = ev.target.closest('[data-edit]'); if (b) { editEmployee(S.data.employees.filter(function (e) { return e.empId === b.dataset.edit; })[0]); return; }
     var bl = ev.target.closest('[data-bal]'); if (bl) { editBalances(bl.dataset.bal); return; }
+    var mk = ev.target.closest('[data-mark]'); if (mk) { markLeave({ empId: mk.dataset.mark }); return; }
     var r = ev.target.closest('[data-reset]'); if (r) {
       confirmBox('Reset phone lock', 'Let <b>' + esc(r.dataset.reset) + '</b> sign in on a new phone? The next phone they sign in with becomes their phone.', 'Reset', function () {
         return api('resetDevice', { empId: r.dataset.reset }).then(function (d) { return d.message; });
@@ -1767,6 +2019,8 @@ function editEmployee(e) {
   var depts = {}; (S.data.departments || []).forEach(function (x) { depts[x.name] = 1; }); (S.data.employees || []).forEach(function (x) { if (x.dept) depts[x.dept] = 1; });
   var deptRows = S.data.departments || [], hasOrg = !!S.data.departments;
   var isHod = !!(e.dept && (e.hodOf || []).some(function (x) { return x.toLowerCase() === e.dept.toLowerCase(); }));
+  var hasWo = (S.data.employees || []).some(function (x) { return x.weeklyOff !== undefined; }), coWo = (S.data.settings || {}).WeeklyOff || '';
+  var ownWo = (e.weeklyOff && e.weeklyOff !== 'None' ? e.weeklyOff : coWo).split(',').map(function (x) { return x.trim(); });
   var html = '<div class="two"><div><label>Employee ID</label><input id="eId" value="' + esc(e.empId || '') + '"' + (isNew ? '' : ' readonly') + ' placeholder="e.g. 1005"></div>' +
     '<div><label>Name</label><input id="eName" value="' + esc(e.name || '') + '"></div>' +
     '<div><label>Department</label><input id="eDept" list="deptList" value="' + esc(e.dept || '') + '"><datalist id="deptList">' + Object.keys(depts).map(function (d) { return '<option value="' + esc(d) + '">'; }).join('') + '</datalist></div>' +
@@ -1776,12 +2030,20 @@ function editEmployee(e) {
     '<div><label>Role</label><select id="eRole"><option value="employee">Employee</option><option value="admin"' + (e.role === 'admin' ? ' selected' : '') + '>Admin</option>' + (hasOrg ? '<option value="director"' + (e.role === 'director' ? ' selected' : '') + '>Director (full admin access, decides any leave request)</option>' : '') + '</select></div>' +
     (hasOrg ? '<div><label>Accountant</label><select id="eAcc"><option value="N">No</option><option value="Y"' + (e.accountant ? ' selected' : '') + '>Yes: enters salaries and makes salary slips</option></select></div>' : '') +
     '<div><label>Status</label><select id="eAct"><option value="Y">Active</option><option value="N"' + (e.active ? '' : ' selected') + '>Inactive (left the company)</option></select></div></div>' +
+    (hasWo ? '<label>Weekly off</label><select id="eWoM" style="max-width:340px"><option value="">Company weekly off (' + esc(coWo || 'none') + ')</option><option value="own"' + (e.weeklyOff && e.weeklyOff !== 'None' ? ' selected' : '') + '>Own weekly off day(s)</option><option value="None"' + (e.weeklyOff === 'None' ? ' selected' : '') + '>No weekly off (works all 7 days)</option></select>' +
+      '<div class="chips" id="eWo" style="margin-top:6px">' + ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(function (d) {
+        return '<button type="button" data-d="' + d + '" class="' + (ownWo.indexOf(d) >= 0 ? 'on' : '') + '">' + d + '</button>'; }).join('') + '</div><div class="hint">Used for this employee\'s attendance, register, leave days, rating and salary paid days.</div>' : '') +
     '<label>' + (isNew ? 'PIN (4 to 8 digits)' : 'New PIN (leave empty to keep the current PIN)') + '</label><input id="ePin" inputmode="numeric" maxlength="8" autocomplete="off">';
   modal(isNew ? 'Add employee' : 'Edit ' + e.name, html, {
     left: !isNew && e.phoneLocked ? '<button class="btn ghost" id="eReset">Reset phone lock</button>' : '',
     save: function () {
       var q = { isNew: isNew, empId: val('eId'), name: val('eName'), dept: val('eDept'), join: val('eJoin'), role: val('eRole'), active: val('eAct') === 'Y', pin: val('ePin') };
       if (hasOrg) { q.designation = val('eDesig'); q.isHod = val('eHod') === 'Y'; q.accountant = val('eAcc') === 'Y'; }
+      if (hasWo) {
+        var wm = val('eWoM');
+        q.weeklyOff = wm === 'own' ? [].map.call($('eWo').querySelectorAll('button.on'), function (x) { return x.dataset.d; }).join(',') : wm;
+        if (wm === 'own' && !q.weeklyOff) throw new Error('Pick at least one weekly off day, or choose "No weekly off"');
+      }
       return api('saveEmployee', q).then(function (d) { return d.message; });
     }
   });
@@ -1791,6 +2053,11 @@ function editEmployee(e) {
       $('eHodNote').textContent = val('eHod') === 'Y' && dd0 && dd0.hod && dd0.hod.toLowerCase() !== String(e.empId || '').toLowerCase() ? 'This replaces ' + (dd0.hodName || dd0.hod) + ' as HOD of ' + dd0.name + '.' : '';
     };
     $('eDept').oninput = hodNote; $('eHod').onchange = hodNote;
+  }
+  if (hasWo) {
+    var woShow = function () { $('eWo').style.display = val('eWoM') === 'own' ? '' : 'none'; };
+    $('eWoM').onchange = woShow; woShow();
+    $('eWo').onclick = function (ev) { var b = ev.target.closest('button'); if (b) b.classList.toggle('on'); };
   }
   if ($('eReset')) $('eReset').onclick = function () { api('resetDevice', { empId: e.empId }).then(function (d) { closeModal(); toast(d.message); reload(); }).catch(function (x) { $('mErr').textContent = x.message; }); };
 }
@@ -2014,6 +2281,7 @@ function rateDay(d, o, C) {
 
 /** All metrics, scores and indicators for one employee over the period. */
 function rateEmployee(emp, months, cfg, C, pen, rb) {
+  C = calFor(C, emp);
   var start = mins(S.data.settings && S.data.settings.OfficeStartTime);
   if (start < 0) start = 9 * 60 + 30;
   var grace = parseFloat((S.data.settings || {}).LateGraceMinutes); if (isNaN(grace)) grace = 5;
@@ -2670,7 +2938,7 @@ function rpReport(res, group, recent) {
 
 /* ------------------------------------------------------------ start */
 (function init() {
-  S.url = store.get('url') || (window.DEFAULT_BACKEND_URL || ''); S.token = store.get('token'); S.company = store.get('company');
+  S.url = store.get('url'); S.token = store.get('token'); S.company = store.get('company');
   if (S.company) $('lgCompany').textContent = S.company;
   try { S.user = JSON.parse(store.get('user') || 'null'); } catch (e) { S.user = null; }
   if (S.url && S.token && S.user) startApp(); else showLogin();
