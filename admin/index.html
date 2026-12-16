@@ -1647,7 +1647,8 @@ var SLIPPDF = (function () {
   }
   var ONES = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
   var TENS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
-  function two(n) { return n < 20 ? ONES[n] : TENS[Math.floor(n / 10)] + (n % 10 ? ' ' + ONES[n % 10] : ''); }
+  var HY = ' ';
+  function two(n) { return n < 20 ? ONES[n] : TENS[Math.floor(n / 10)] + (n % 10 ? HY + ONES[n % 10] : ''); }
   function three(n) { var h = Math.floor(n / 100), r = n % 100; return (h ? ONES[h] + ' Hundred' + (r ? ' ' : '') : '') + (r ? two(r) : ''); }
   /** Indian style: crore, lakh, thousand. */
   function words(n) {
@@ -1662,90 +1663,120 @@ var SLIPPDF = (function () {
     if (ps) t += ' and ' + two(ps) + ' Paise';
     return t + ' Only';
   }
+  /** As on the company payslip: "Indian Rupee Thirty Thousand Nine Hundred Eighty-Three Only". */
+  function slipWords(n) { HY = '-'; var t = words(n).replace(/^Rupees /, 'Indian Rupee '); HY = ' '; return t; }
   function monthName(m) { var p = String(m).split('-'); return MONTHS[+p[1] - 1] + ' ' + p[0]; }
-  function ddmmyyyy(d) { var p = String(d || '').split('-'); return p.length === 3 ? p[2] + '-' + p[1] + '-' + p[0] : ''; }
+  function ddmmyyyy(d) { var p = String(d || '').split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : ''; }
   function num(n) { n = +n || 0; return String(Math.round(n * 100) / 100); }
   function b64bytes(b64) { var s = atob(b64), a = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; }
 
   /** meta: { company, address, earnFields, dedFields, slip } as the payslip action returns it. Returns a Uint8Array. */
+  /** meta: { company, address, workLocation, earnFields, dedFields, slip } as the payslip action returns it. Returns a Uint8Array.
+      Layout follows the company's standard payslip (Kinemach, July 2025). */
   function build(meta) {
-    var s = meta.slip, ops = [], PW = 595.28, PH = 841.89, L = 40, R = PW - 40, y = PH - 40;
+    var s = meta.slip, ops = [], PW = 595.28, PH = 841.89, L = 28, R = PW - 28, y = PH - 40;
     var esc = function (t) { return clean(t).replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)'); };
-    var text = function (x, yy, t, size, bold, align) {
-      t = clean(t); if (align === 'r') x -= width(t, bold, size); else if (align === 'c') x -= width(t, bold, size) / 2;
-      ops.push('BT /' + (bold ? 'F2' : 'F1') + ' ' + size + ' Tf ' + x.toFixed(2) + ' ' + yy.toFixed(2) + ' Td (' + esc(t) + ') Tj ET');
+    var GREY = '0.45 0.45 0.45', DARK = '0.13 0.13 0.13', BROWN = '0.33 0.2 0.08', RUP = 0.62;
+    var color = function (c) { ops.push(c + ' rg ' + c + ' RG'); };
+    // Rupee sign drawn as lines (the built-in PDF fonts have no rupee sign).
+    var rupee = function (x, yy, size, bold) {
+      var w = size * 0.5, t = size * 0.70, lw = size * (bold ? 0.085 : 0.065), x0 = x + size * 0.04, yt = yy + t, ym = yy + t * 0.42;
+      ops.push(lw.toFixed(2) + ' w 0 J ' +
+        x0.toFixed(2) + ' ' + yt.toFixed(2) + ' m ' + (x0 + w).toFixed(2) + ' ' + yt.toFixed(2) + ' l S ' +
+        x0.toFixed(2) + ' ' + (yy + t * 0.72).toFixed(2) + ' m ' + (x0 + w).toFixed(2) + ' ' + (yy + t * 0.72).toFixed(2) + ' l S ' +
+        (x0 + w * 0.08).toFixed(2) + ' ' + yt.toFixed(2) + ' m ' + (x0 + w * 0.95).toFixed(2) + ' ' + yt.toFixed(2) + ' ' + (x0 + w * 0.95).toFixed(2) + ' ' + ym.toFixed(2) + ' ' + x0.toFixed(2) + ' ' + ym.toFixed(2) + ' c S ' +
+        (x0 + w * 0.05).toFixed(2) + ' ' + ym.toFixed(2) + ' m ' + (x0 + w * 0.92).toFixed(2) + ' ' + yy.toFixed(2) + ' l S');
     };
-    var line = function (x1, y1, x2, y2, w) { ops.push((w || 0.6) + ' w ' + x1.toFixed(2) + ' ' + y1.toFixed(2) + ' m ' + x2.toFixed(2) + ' ' + y2.toFixed(2) + ' l S'); };
-    var rect = function (x, yy, w, h, fill) { ops.push((fill ? fill + ' rg ' : '') + '0.6 w ' + x.toFixed(2) + ' ' + yy.toFixed(2) + ' ' + w.toFixed(2) + ' ' + h.toFixed(2) + ' re ' + (fill ? 'B 0 0 0 rg' : 'S')); };
-    ops.push('0 0 0 RG 0 0 0 rg');
+    // Text pieces in a row: [[text, bold, rupeeFirst], ...]; align 'l', 'r' or 'c' at x.
+    var runs = function (x, yy, parts, size, align) {
+      var tw = parts.reduce(function (t, p) { return t + width(p[0], p[1], size) + (p[2] ? size * RUP : 0); }, 0);
+      if (align === 'r') x -= tw; else if (align === 'c') x -= tw / 2;
+      parts.forEach(function (p) {
+        if (p[2]) { rupee(x, yy, size, p[1]); x += size * RUP; }
+        ops.push('BT /' + (p[1] ? 'F2' : 'F1') + ' ' + size + ' Tf ' + x.toFixed(2) + ' ' + yy.toFixed(2) + ' Td (' + esc(p[0]) + ') Tj ET');
+        x += width(p[0], p[1], size);
+      });
+    };
+    var text = function (x, yy, t, size, bold, align) { runs(x, yy, [[t, bold]], size, align); };
+    var money = function (x, yy, n, size, bold) { runs(x, yy, [[inr(n), bold, true]], size, 'r'); };
+    var line = function (x1, y1, x2, y2, w, c) { ops.push((c || '0.82 0.82 0.82') + ' RG ' + (w || 0.6) + ' w ' + x1.toFixed(2) + ' ' + y1.toFixed(2) + ' m ' + x2.toFixed(2) + ' ' + y2.toFixed(2) + ' l S'); };
+    var box = function (x, yy, w, h, fill) { ops.push(fill + ' rg ' + x.toFixed(2) + ' ' + yy.toFixed(2) + ' ' + w.toFixed(2) + ' ' + h.toFixed(2) + ' re f'); };
 
-    // Header: logo, company, address, title
-    var lh = 34, lw = lh * LOGO_W / LOGO_H;
-    ops.push('q ' + lw.toFixed(2) + ' 0 0 ' + lh + ' ' + L + ' ' + (y - lh + 4).toFixed(2) + ' cm /Im1 Do Q');
-    text(R, y - 12, meta.company || '', 15, true, 'r');
-    var addr = clean(meta.address || ''), ay = y - 27;
-    if (addr) {
-      var wordsA = addr.split(/\s+/), cur = '', lines = [];
-      wordsA.forEach(function (w) { var t = cur ? cur + ' ' + w : w; if (width(t, false, 8.5) > 330 && cur) { lines.push(cur); cur = w; } else cur = t; });
-      if (cur) lines.push(cur);
-      lines.slice(0, 3).forEach(function (t) { text(R, ay, t, 8.5, false, 'r'); ay -= 11; });
+    // Header: company and address on the left, logo on the right
+    var top = y + 14;
+    color(DARK); text(L + 10, y - 6, meta.company || '', 15, true);
+    var addr = String(meta.address || ''), ay = y - 24;
+    color('0.1 0.1 0.1');
+    if (addr.trim()) {
+      var cur = '', lines = [];
+      addr.split(/\n/).forEach(function (para) {
+        cur = '';
+        para.split(/\s+/).forEach(function (w) { if (!w) return; var t = cur ? cur + ' ' + w : w; if (width(t, false, 9) > 330 && cur) { lines.push(cur); cur = w; } else cur = t; });
+        if (cur) lines.push(cur);
+      });
+      lines.slice(0, 3).forEach(function (t) { text(L + 10, ay, t, 9, false); ay -= 13; });
     }
-    y = Math.min(y - lh - 8, ay - 2);
-    line(L, y, R, y, 1.2);
-    y -= 22;
-    text(PW / 2, y, 'Salary Slip for ' + monthName(s.month), 13, true, 'c');
-    y -= 16;
+    var lh = 34, lw = lh * LOGO_W / LOGO_H;
+    ops.push('q ' + lw.toFixed(2) + ' 0 0 ' + lh + ' ' + (R - 10 - lw).toFixed(2) + ' ' + (y - 34).toFixed(2) + ' cm /Im1 Do Q');
+    y = Math.min(y - 46, ay + 4);
+    line(L, y, R, y);
+    color(DARK); text(PW / 2, y - 17, 'Payslip for the month of ' + monthName(s.month), 12, true, 'c');
+    y -= 26; line(L, y, R, y);
 
-    // Employee details: two columns of label / value
-    var det = [
-      ['Employee ID', s.empId], ['Employee Name', s.name],
-      ['Designation', s.designation || '-'], ['Department', s.dept || '-'],
-      ['Date of Joining', ddmmyyyy(s.join) || '-'], ['Bank', s.BankName || '-'],
-      ['Account No.', s.AccountNo || '-'], ['IFSC', s.IFSC || '-'],
-      ['PAN', s.PAN || '-'], ['UAN (PF)', s.UAN || '-'],
-      ['ESI No.', s.ESINo || '-'], ['Days in Month', num(s.monthDays)],
-      ['Paid Days', num(s.paidDays)], ['Loss of Pay Days', num(s.lopDays)]
-    ].filter(function (d) { return d[1] !== '-'; });
-    var rowsN = Math.ceil(det.length / 2), rh = 17, top = y, half = (R - L) / 2;
-    rect(L, top - rowsN * rh, R - L, rowsN * rh);
-    line(L + half, top, L + half, top - rowsN * rh);
-    det.forEach(function (d, i) {
-      var col = i % 2, row = Math.floor(i / 2), x = L + col * half, yy = top - row * rh - 12;
-      text(x + 8, yy, d[0], 9, false);
-      text(x + 105, yy, ': ' + fit(d[1], true, 9, half - 118), 9, true);
-    });
-    y = top - rowsN * rh - 18;
+    // Employee pay summary
+    color(BROWN); text(L + 10, y - 14, 'EMPLOYEE PAY SUMMARY', 8, true);
+    var left = [['Employee Name', s.name], ['Designation', s.designation], ['Date of Joining', ddmmyyyy(s.join)], ['Paid Days', num(s.paidDays)], ['Work Location', meta.workLocation || 'Head Office']];
+    var right = [['Employee No', s.empId], ['Department', s.dept], ['Bank Account No', s.AccountNo], ['LOP Days', num(s.lopDays)], ['UAN', s.UAN], ['PAN', s.PAN]];
+    var half = (R - L) / 2, rh = 16.5, dy = y - 30;
+    var det = function (list, x) {
+      var yy = dy;
+      list.filter(function (d) { return d[1] !== undefined && d[1] !== null && d[1] !== ''; }).forEach(function (d) {
+        color(GREY); text(x, yy, d[0], 8.5, false);
+        color('0.1 0.1 0.1'); text(x + 108, yy, ': ' + fit(d[1], false, 8.5, half - 128), 8.5, false);
+        yy -= rh;
+      });
+      return yy;
+    };
+    y = Math.min(det(left, L + 10), det(right, L + half + 10)) + 4;
 
-    // Earnings and deductions table
+    // Earnings and deductions
     var earn = (meta.earnFields || []).filter(function (f) { return f[0] === 'Basic' || s.earn[f[0]]; });
     var ded = (meta.dedFields || []).filter(function (f) { return s.ded[f[0]]; });
-    var n = Math.max(earn.length, ded.length, 1), c1 = L, c2 = L + half - 90, c3 = L + half, c4 = R - 90;
-    var th = 20, tr = 17, tabTop = y, tabH = th + n * tr + th;
-    rect(L, tabTop - th, R - L, th, '0.9 0.93 0.97');
-    text(c1 + 8, tabTop - 14, 'Earnings', 10, true); text(c3 - 8, tabTop - 14, 'Amount (Rs.)', 10, true, 'r');
-    text(c3 + 8, tabTop - 14, 'Deductions', 10, true); text(R - 8, tabTop - 14, 'Amount (Rs.)', 10, true, 'r');
-    rect(L, tabTop - tabH, R - L, tabH);
-    line(c3, tabTop, c3, tabTop - tabH); line(c2, tabTop, c2, tabTop - tabH); line(c4, tabTop, c4, tabTop - tabH);
+    var n = Math.max(earn.length, ded.length, 3), th = 22, tr = 23, mid = L + half;
+    box(L, y - th, R - L, th, '0.95 0.95 0.95');
+    line(L, y, R, y);
+    color(DARK);
+    text(L + 10, y - 14, 'EARNINGS', 8.5, true); text(mid - 8, y - 14, 'AMOUNT', 8.5, true, 'r');
+    text(mid + 10, y - 14, 'DEDUCTIONS', 8.5, true); text(R - 8, y - 14, 'AMOUNT', 8.5, true, 'r');
+    var t0 = y; y -= th; line(L, y, R, y);
+    color('0.1 0.1 0.1');
     for (var i = 0; i < n; i++) {
-      var yy = tabTop - th - i * tr - 12;
-      if (earn[i]) { text(c1 + 8, yy, fit(earn[i][1], false, 9.5, c2 - c1 - 14), 9.5); text(c3 - 8, yy, inr(s.earn[earn[i][0]]), 9.5, false, 'r'); }
-      if (ded[i]) { text(c3 + 8, yy, fit(ded[i][1], false, 9.5, c4 - c3 - 14), 9.5); text(R - 8, yy, inr(s.ded[ded[i][0]]), 9.5, false, 'r'); }
+      var yy = y - 16 - i * tr;
+      if (earn[i]) { text(L + 10, yy, fit(earn[i][1], false, 9, half - 110), 9); money(mid - 8, yy, s.earn[earn[i][0]], 9); }
+      if (ded[i]) { text(mid + 10, yy, fit(ded[i][1], false, 9, half - 110), 9); money(R - 8, yy, s.ded[ded[i][0]], 9); }
     }
-    var ty = tabTop - tabH;
-    line(L, ty + th, R, ty + th, 0.8);
-    text(c1 + 8, ty + 6, 'Gross Earnings', 10, true); text(c3 - 8, ty + 6, inr(s.gross), 10, true, 'r');
-    text(c3 + 8, ty + 6, 'Total Deductions', 10, true); text(R - 8, ty + 6, inr(s.totalDeductions), 10, true, 'r');
-    y = ty - 14;
+    y -= n * tr + 14;
+    line(L, y, R, y);
+    color(DARK);
+    text(L + 10, y - 15, 'Gross Earnings', 9, true); money(mid - 8, y - 15, s.gross, 9, true);
+    text(mid + 10, y - 15, 'Total Deductions', 9, true); money(R - 8, y - 15, s.totalDeductions, 9, true);
+    y -= 23;
+    line(mid, t0, mid, y);
+    line(L, y, R, y);
 
-    // Net pay
-    rect(L, y - 40, R - L, 40, '0.9 0.93 0.97');
-    text(L + 8, y - 16, 'Net Pay', 12, true); text(R - 8, y - 16, 'Rs. ' + inr(s.net), 12, true, 'r');
-    text(L + 8, y - 32, fit(words(s.net), false, 9, R - L - 16), 9);
-    y -= 58;
-    if (s.remarks) { text(L, y, 'Remarks: ' + fit(s.remarks, false, 9, R - L - 50), 9); y -= 16; }
-
-    text(PW / 2, 52, 'This is a computer generated salary slip and does not need a signature.', 8.5, false, 'c');
-    text(PW / 2, 40, fit(meta.company || '', false, 8, 400), 8, false, 'c');
+    // Net payable
+    box(L, y - 40, R - L, 40, '0.95 0.95 0.95');
+    color(DARK);
+    var big = 13, wtxt = ' (' + slipWords(s.net) + ')', mx = R - L - 20;
+    while (big > 8 && width('Total Net Payable ' + inr(s.net) + wtxt, false, big) + big * RUP > mx) big -= 0.5;
+    runs(PW / 2, y - 18, [['Total Net Payable ', false], [inr(s.net), true, true], [wtxt, false]], big, 'c');
+    color(GREY); text(PW / 2, y - 31, '**Total Net Payable = Gross Earnings - Total Deductions', 7.5, false, 'c');
+    y -= 40;
+    // outer frame
+    ops.push('0.82 0.82 0.82 RG 0.6 w ' + L + ' ' + y.toFixed(2) + ' ' + (R - L).toFixed(2) + ' ' + (top - y).toFixed(2) + ' re S');
+    if (s.remarks) { color('0.1 0.1 0.1'); text(L + 10, y - 16, 'Remarks: ' + fit(s.remarks, false, 8.5, R - L - 70), 8.5); y -= 16; }
+    color(GREY);
+    text(PW / 2, y - 32, '-- This document has been automatically generated by Kinemach Attendance; therefore, a signature is not required. --', 7, false, 'c');
 
     // Assemble the PDF
     var stream = ops.join('\n'), img = b64bytes(LOGO);
