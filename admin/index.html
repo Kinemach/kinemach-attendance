@@ -1001,7 +1001,7 @@ function editRules(after) {
     '<div><label>Food allowance per OT day (₹)</label><input type="number" id="ruFood" min="0" step="10" value="' + R.foodAmount + '"></div>' +
     '<div><label>Work on weekly off / holiday</label><select id="ruOff"><option value="0">Normal (basic + OT)</option><option value="1"' + (R.offDayAllOt ? ' selected' : '') + '>All hours are OT</option></select></div>' +
     '<div><label>Site / field check-ins</label><select id="ruOd"><option value="1">Show as OD (on duty)</option><option value="0"' + (R.siteIsOD ? '' : ' selected') + '>Show as P</option></select></div></div>' +
-    '<div class="hint">Late arrival uses Office start time + grace minutes from Settings (now ' + esc((S.data.settings || {}).OfficeStartTime || '') + ' + ' + esc((S.data.settings || {}).LateGraceMinutes || 0) + ' min).</div>';
+    (S.data.defaults ? '<div class="hint">Late arrival uses each employee\'s own shift start + ' + esc((S.data.settings || {}).LateGraceMinutes || 0) + ' grace minutes. Basic work hours is used only for employees without a shift; others get OT above their shift length.</div>' : '<div class="hint">Late arrival uses Office start time + grace minutes from Settings (now ' + esc((S.data.settings || {}).OfficeStartTime || '') + ' + ' + esc((S.data.settings || {}).LateGraceMinutes || 0) + ' min).</div>');
   modal('Hours, OT and report rules', html, {
     save: function () {
       var n = function (id) { var v = parseFloat(val(id)); if (isNaN(v) || v < 0) throw new Error('Check the numbers'); return v; };
@@ -1027,16 +1027,23 @@ function calInfo() {
   String(s.WeeklyOff || '').split(',').forEach(function (d) { var i = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'].indexOf(d.trim().toLowerCase()); if (i >= 0) off[i] = 1; });
   (S.data.holidays || []).forEach(function (h) { hol[h.date] = h.name; });
   var start = mins(s.OfficeStartTime);
-  return { off: off, hol: hol, lateAfter: start < 0 ? -1 : start + (parseFloat(s.LateGraceMinutes) || 0) };
+  return { off: off, hol: hol, grace: parseFloat(s.LateGraceMinutes) || 0, lateAfter: start < 0 ? -1 : start + (parseFloat(s.LateGraceMinutes) || 0) };
 }
 /** The calendar of one employee: their own weekly off (from adminMonth / history) when the backend sends one. */
 function calFor(C, emp) {
-  var w = emp && emp.weeklyOff;
-  if (!w) return C;
-  var off = {};
-  if (!/^none$/i.test(w)) String(w).split(',').forEach(function (d) { var i = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'].indexOf(d.trim().toLowerCase()); if (i >= 0) off[i] = 1; });
-  return { off: off, hol: C.hol, lateAfter: C.lateAfter };
+  var w = emp && emp.weeklyOff, st = emp ? mins(emp.shiftStart) : -1, en = emp ? mins(emp.shiftEnd) : -1;
+  if (!w && st < 0) return C;
+  var off = C.off;
+  if (w) { off = {}; if (!/^none$/i.test(w)) String(w).split(',').forEach(function (d) { var i = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'].indexOf(d.trim().toLowerCase()); if (i >= 0) off[i] = 1; }); }
+  var o = { off: off, hol: C.hol, lateAfter: C.lateAfter, grace: C.grace };
+  if (st >= 0) {
+    o.start = st; o.lateAfter = st + (C.grace || 0);
+    if (en >= 0) { o.end = en; o.shiftMins = en > st ? en - st : en + 1440 - st; }
+  }
+  return o;
 }
+/** Shift as text, e.g. "09:30-18:30". */
+function shiftText(e) { return e && e.shiftStart ? e.shiftStart + '-' + (e.shiftEnd || '') : ''; }
 function weekdayOf(d) { var p = d.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]).getDay(); }
 
 /** One employee-day: status code, colours, worked minutes split into basic and OT. */
@@ -1053,7 +1060,7 @@ function dayInfo(d, C, R) {
     else if (R.siteIsOD && d.mode === 'Site') { o.code = 'OD'; o.fill = '00B0F0'; }
     else o.code = 'P';
     if (o.work !== null) {
-      var cap = R.basicHours * 60, extra = offDay && R.offDayAllOt ? o.work : Math.max(0, o.work - cap);
+      var cap = C.shiftMins || R.basicHours * 60, extra = offDay && R.offDayAllOt ? o.work : Math.max(0, o.work - cap);
       if (extra < R.otMinHours * 60) extra = 0;   // short extra time stays in work hours
       o.ot = extra; o.basic = o.work - extra;
       if (R.foodAmount && extra > 0) o.food = R.foodAmount;
@@ -1994,6 +2001,7 @@ RENDER.employees = function () {
       { h: 'Role', v: function (e) { return e.role; }, html: function (e) { return (e.role === 'admin' ? '<span class="tag info">admin</span>' : e.role === 'director' ? '<span class="tag info">director</span>' : 'employee') + (e.accountant ? ' <span class="tag ok">accountant</span>' : ''); } },
       { h: 'Active', v: function (e) { return e.active ? 'Y' : 'N'; }, html: function (e) { return e.active ? '<span class="tag ok">Active</span>' : '<span class="tag">Inactive</span>'; } },
       { h: 'Join date', v: function (e) { return e.join || ''; }, html: function (e) { return dd(e.join); } },
+      { h: 'Shift', v: function (e) { return shiftText(e); } },
       { h: 'Weekly off', v: function (e) { return e.weeklyOff || ''; }, html: function (e) { return e.weeklyOff ? esc(e.weeklyOff === 'None' ? 'No weekly off' : e.weeklyOff.replace(/,/g, ', ')) : '<span class="mut">' + esc((S.data.settings || {}).WeeklyOff || '-') + ' (company)</span>'; } },
       { h: 'Phone', v: function (e) { return e.phoneLocked ? 1 : 0; }, html: function (e) { return e.phoneLocked ? 'Locked to a phone' : '<span class="mut">Not signed in yet</span>'; } },
       { h: '', cls: 'act', html: function (e) { return (e.phoneLocked ? '<button class="btn ghost sm" data-reset="' + esc(e.empId) + '">Reset phone</button>' : '') + '<button class="btn ghost sm" data-bal="' + esc(e.empId) + '">Leave balance</button><button class="btn ghost sm" data-mark="' + esc(e.empId) + '">Mark leave</button><button class="btn sm" data-edit="' + esc(e.empId) + '">Edit</button>'; } }
@@ -2001,7 +2009,7 @@ RENDER.employees = function () {
   searchBox('eQ', RENDER.employees);
   $('eIn').onchange = function () { UI.empInactive = this.checked; RENDER.employees(); };
   $('eAdd').onclick = function () { editEmployee(null); };
-  $('eCsv').onclick = function () { downloadCsv('Employees', [['EmpID', 'Name', 'Designation', 'Department', 'HOD of', 'Role', 'Active', 'JoinDate', 'WeeklyOff', 'PhoneLocked']].concat(list.map(function (e) { return [e.empId, e.name, e.designation || '', e.dept, (e.hodOf || []).join(', '), e.role, e.active ? 'Y' : 'N', dd(e.join), e.weeklyOff || 'Company: ' + ((S.data.settings || {}).WeeklyOff || ''), e.phoneLocked ? 'Y' : 'N']; }))); };
+  $('eCsv').onclick = function () { downloadCsv('Employees', [['EmpID', 'Name', 'Designation', 'Department', 'HOD of', 'Role', 'Active', 'JoinDate', 'Shift', 'WeeklyOff', 'PhoneLocked']].concat(list.map(function (e) { return [e.empId, e.name, e.designation || '', e.dept, (e.hodOf || []).join(', '), e.role, e.active ? 'Y' : 'N', dd(e.join), shiftText(e), e.weeklyOff || 'Company: ' + ((S.data.settings || {}).WeeklyOff || ''), e.phoneLocked ? 'Y' : 'N']; }))); };
   $('view').onclick = function (ev) {
     var a = ev.target.closest('[data-emp]'); if (a) { ev.preventDefault(); employeeMonth(a.dataset.emp, ''); return; }
     var b = ev.target.closest('[data-edit]'); if (b) { editEmployee(S.data.employees.filter(function (e) { return e.empId === b.dataset.edit; })[0]); return; }
@@ -2020,7 +2028,9 @@ function editEmployee(e) {
   var deptRows = S.data.departments || [], hasOrg = !!S.data.departments;
   var isHod = !!(e.dept && (e.hodOf || []).some(function (x) { return x.toLowerCase() === e.dept.toLowerCase(); }));
   var hasWo = (S.data.employees || []).some(function (x) { return x.weeklyOff !== undefined; }), coWo = (S.data.settings || {}).WeeklyOff || '';
-  var ownWo = (e.weeklyOff && e.weeklyOff !== 'None' ? e.weeklyOff : coWo).split(',').map(function (x) { return x.trim(); });
+  var DF = S.data.defaults || null, hasShift = !!DF;   // backend v17+: every employee has their own shift and weekly off
+  if (hasShift && isNew) { e.weeklyOff = DF.weeklyOff; e.shiftStart = DF.shiftStart; e.shiftEnd = DF.shiftEnd; }
+  var ownWo = (e.weeklyOff && e.weeklyOff !== 'None' ? e.weeklyOff : hasShift ? '' : coWo).split(',').map(function (x) { return x.trim(); });
   var html = '<div class="two"><div><label>Employee ID</label><input id="eId" value="' + esc(e.empId || '') + '"' + (isNew ? '' : ' readonly') + ' placeholder="e.g. 1005"></div>' +
     '<div><label>Name</label><input id="eName" value="' + esc(e.name || '') + '"></div>' +
     '<div><label>Department</label><input id="eDept" list="deptList" value="' + esc(e.dept || '') + '"><datalist id="deptList">' + Object.keys(depts).map(function (d) { return '<option value="' + esc(d) + '">'; }).join('') + '</datalist></div>' +
@@ -2030,7 +2040,11 @@ function editEmployee(e) {
     '<div><label>Role</label><select id="eRole"><option value="employee">Employee</option><option value="admin"' + (e.role === 'admin' ? ' selected' : '') + '>Admin</option>' + (hasOrg ? '<option value="director"' + (e.role === 'director' ? ' selected' : '') + '>Director (full admin access, decides any leave request)</option>' : '') + '</select></div>' +
     (hasOrg ? '<div><label>Accountant</label><select id="eAcc"><option value="N">No</option><option value="Y"' + (e.accountant ? ' selected' : '') + '>Yes: enters salaries and makes salary slips</option></select></div>' : '') +
     '<div><label>Status</label><select id="eAct"><option value="Y">Active</option><option value="N"' + (e.active ? '' : ' selected') + '>Inactive (left the company)</option></select></div></div>' +
-    (hasWo ? '<label>Weekly off</label><select id="eWoM" style="max-width:340px"><option value="">Company weekly off (' + esc(coWo || 'none') + ')</option><option value="own"' + (e.weeklyOff && e.weeklyOff !== 'None' ? ' selected' : '') + '>Own weekly off day(s)</option><option value="None"' + (e.weeklyOff === 'None' ? ' selected' : '') + '>No weekly off (works all 7 days)</option></select>' +
+    (hasShift ? '<div class="two"><div><label>Shift start</label><input type="time" id="eSs" value="' + esc(e.shiftStart || '') + '"></div><div><label>Shift end</label><input type="time" id="eSe" value="' + esc(e.shiftEnd || '') + '"></div></div>' +
+      '<div class="hint">Late = check-in after shift start + ' + esc((S.data.settings || {}).LateGraceMinutes || 0) + ' grace minutes. Time beyond the shift length counts towards OT in the register.</div>' +
+      '<label>Weekly off</label><div class="chips" id="eWo">' + ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(function (d) {
+        return '<button type="button" data-d="' + d + '" class="' + (ownWo.indexOf(d) >= 0 ? 'on' : '') + '">' + d + '</button>'; }).join('') + '</div><div class="hint">Pick none if the employee has no weekly off. Used for attendance, the register, leave days, rating and salary paid days.</div>' : '') +
+    (hasWo && !hasShift ? '<label>Weekly off</label><select id="eWoM" style="max-width:340px"><option value="">Company weekly off (' + esc(coWo || 'none') + ')</option><option value="own"' + (e.weeklyOff && e.weeklyOff !== 'None' ? ' selected' : '') + '>Own weekly off day(s)</option><option value="None"' + (e.weeklyOff === 'None' ? ' selected' : '') + '>No weekly off (works all 7 days)</option></select>' +
       '<div class="chips" id="eWo" style="margin-top:6px">' + ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(function (d) {
         return '<button type="button" data-d="' + d + '" class="' + (ownWo.indexOf(d) >= 0 ? 'on' : '') + '">' + d + '</button>'; }).join('') + '</div><div class="hint">Used for this employee\'s attendance, register, leave days, rating and salary paid days.</div>' : '') +
     '<label>' + (isNew ? 'PIN (4 to 8 digits)' : 'New PIN (leave empty to keep the current PIN)') + '</label><input id="ePin" inputmode="numeric" maxlength="8" autocomplete="off">';
@@ -2039,7 +2053,11 @@ function editEmployee(e) {
     save: function () {
       var q = { isNew: isNew, empId: val('eId'), name: val('eName'), dept: val('eDept'), join: val('eJoin'), role: val('eRole'), active: val('eAct') === 'Y', pin: val('ePin') };
       if (hasOrg) { q.designation = val('eDesig'); q.isHod = val('eHod') === 'Y'; q.accountant = val('eAcc') === 'Y'; }
-      if (hasWo) {
+      if (hasShift) {
+        q.shiftStart = val('eSs'); q.shiftEnd = val('eSe');
+        if (!q.shiftStart || !q.shiftEnd) throw new Error('Enter the shift start and end times');
+        q.weeklyOff = [].map.call($('eWo').querySelectorAll('button.on'), function (x) { return x.dataset.d; }).join(',') || 'None';
+      } else if (hasWo) {
         var wm = val('eWoM');
         q.weeklyOff = wm === 'own' ? [].map.call($('eWo').querySelectorAll('button.on'), function (x) { return x.dataset.d; }).join(',') : wm;
         if (wm === 'own' && !q.weeklyOff) throw new Error('Pick at least one weekly off day, or choose "No weekly off"');
@@ -2054,7 +2072,8 @@ function editEmployee(e) {
     };
     $('eDept').oninput = hodNote; $('eHod').onchange = hodNote;
   }
-  if (hasWo) {
+  if (hasShift) $('eWo').onclick = function (ev) { var b = ev.target.closest('button'); if (b) b.classList.toggle('on'); };
+  else if (hasWo) {
     var woShow = function () { $('eWo').style.display = val('eWoM') === 'own' ? '' : 'none'; };
     $('eWoM').onchange = woShow; woShow();
     $('eWo').onclick = function (ev) { var b = ev.target.closest('button'); if (b) b.classList.toggle('on'); };
@@ -2195,25 +2214,28 @@ function editLeaveType(t) {
 /* ------------------------------------------------------------ settings */
 RENDER.settings = function () {
   var s = S.data.settings || {}, offs = String(s.WeeklyOff || '').split(',').map(function (x) { return x.trim(); });
+  var per = !!S.data.defaults;   // shift times and weekly off are set per employee
   var yn = function (id, v, label, hint) { return '<div><label>' + label + '</label><select id="' + id + '"><option value="Y">Yes</option><option value="N"' + (/^(y|yes|true|1)$/i.test(v) ? '' : ' selected') + '>No</option></select><div class="hint">' + hint + '</div></div>'; };
   $('view').innerHTML = '<div class="card" style="max-width:760px"><h3>Company and timings</h3><div class="two">' +
     '<div><label>Company name</label><input id="sCo" value="' + esc(s.CompanyName) + '"></div>' +
-    '<div><label>Office start time</label><input type="time" id="sStart" value="' + esc(s.OfficeStartTime) + '"></div>' +
+    (per ? '' : '<div><label>Office start time</label><input type="time" id="sStart" value="' + esc(s.OfficeStartTime) + '"></div>') +
     '<div><label>Late after (grace minutes)</label><input type="number" id="sGrace" min="0" max="600" value="' + esc(s.LateGraceMinutes) + '"></div>' +
     '<div><label>Half day if worked less than (hours, 0 = off)</label><input type="number" id="sHalf" min="0" max="24" step="0.5" value="' + esc(s.HalfDayBelowHours) + '"></div></div>' +
+    (per ? '<p class="hint">Shift times and weekly off are set separately for each employee under Manage &gt; Employees (Edit).</p>' :
     '<label>Weekly off</label><div class="chips" id="sOff">' + ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(function (d) {
-      return '<button type="button" data-d="' + d + '" class="' + (offs.indexOf(d) >= 0 ? 'on' : '') + '">' + d + '</button>'; }).join('') + '</div>' +
+      return '<button type="button" data-d="' + d + '" class="' + (offs.indexOf(d) >= 0 ? 'on' : '') + '">' + d + '</button>'; }).join('') + '</div>') +
     '<h3 style="margin-top:22px">Phone app rules</h3><div class="two">' +
     '<div><label>Max GPS accuracy accepted (metres)</label><input type="number" id="sAcc" min="10" max="5000" value="' + esc(s.MaxGpsAccuracyM) + '"><div class="hint">Readings less accurate than this are refused.</div></div>' +
     yn('sCg', s.CheckoutGeofence, 'Check-out must be inside the location', 'If No, staff can check out from anywhere.') +
     yn('sOs', s.AllowOtherSite, 'Allow unlisted sites', 'Staff in Site mode can type a site name that is not listed.') +
     yn('sDb', s.DeviceBinding, 'Lock each employee to one phone', 'Stops friends marking attendance for each other.') +
     '</div><div style="margin-top:20px;text-align:right"><button class="btn" id="sSave">Save settings</button></div><div class="err" id="sErr"></div></div>';
-  $('sOff').onclick = function (ev) { var b = ev.target.closest('button'); if (b) b.classList.toggle('on'); };
+  if (!per) $('sOff').onclick = function (ev) { var b = ev.target.closest('button'); if (b) b.classList.toggle('on'); };
   $('sSave').onclick = function () {
     var b = this; b.disabled = true; $('sErr').textContent = '';
-    var off = [].map.call($('sOff').querySelectorAll('button.on'), function (x) { return x.dataset.d; }).join(',');
-    api('saveSettings', { values: { CompanyName: val('sCo'), OfficeStartTime: val('sStart'), LateGraceMinutes: val('sGrace'), HalfDayBelowHours: val('sHalf'), WeeklyOff: off, MaxGpsAccuracyM: val('sAcc'), CheckoutGeofence: val('sCg'), AllowOtherSite: val('sOs'), DeviceBinding: val('sDb') } })
+    var vals = { CompanyName: val('sCo'), LateGraceMinutes: val('sGrace'), HalfDayBelowHours: val('sHalf'), MaxGpsAccuracyM: val('sAcc'), CheckoutGeofence: val('sCg'), AllowOtherSite: val('sOs'), DeviceBinding: val('sDb') };
+    if (!per) { vals.OfficeStartTime = val('sStart'); vals.WeeklyOff = [].map.call($('sOff').querySelectorAll('button.on'), function (x) { return x.dataset.d; }).join(','); }
+    api('saveSettings', { values: vals })
       .then(function (d) { toast(d.message); S.company = val('sCo'); store.set('company', S.company); $('sbCompany').textContent = S.company; return loadData(); })
       .catch(function (e) { $('sErr').textContent = e.message; }).then(function () { b.disabled = false; });
   };
@@ -2282,12 +2304,12 @@ function rateDay(d, o, C) {
 /** All metrics, scores and indicators for one employee over the period. */
 function rateEmployee(emp, months, cfg, C, pen, rb) {
   C = calFor(C, emp);
-  var start = mins(S.data.settings && S.data.settings.OfficeStartTime);
+  var start = C.start !== undefined ? C.start : mins(S.data.settings && S.data.settings.OfficeStartTime);
   if (start < 0) start = 9 * 60 + 30;
   var grace = parseFloat((S.data.settings || {}).LateGraceMinutes); if (isNaN(grace)) grace = 5;
   var lateAfter = start + grace, vlAfter = mins(cfg.veryLate), missAfter = mins(cfg.missedInAfter);
   if (vlAfter < 0) vlAfter = 10 * 60; if (missAfter < 0) missAfter = 14 * 60;
-  var shiftH = parseFloat(cfg.shift[emp.empId]) || rules().basicHours || 9, shiftM = shiftH * 60, earlyBefore = start + shiftM - 5;
+  var shiftH = parseFloat(cfg.shift[emp.empId]) || (C.shiftMins ? Math.round(C.shiftMins / 6) / 10 : 0) || rules().basicHours || 9, shiftM = shiftH * 60, earlyBefore = start + shiftM - 5;
   var days = [];
   months.forEach(function (r) {
     var e = r.employees.filter(function (x) { return x.employee.empId === emp.empId; })[0];
@@ -2569,7 +2591,7 @@ function rateCardModal(res, empId) {
 function rateSettings() {
   var cfg = rateCfg(), emps = activeEmps().slice().sort(function (a, b) { return a.name.localeCompare(b.name); });
   var s = S.data.settings || {};
-  var html = '<p class="mut sm">Late = punch-in after Office start + grace from Settings (now ' + esc(s.OfficeStartTime || '09:30') + ' + ' + esc(s.LateGraceMinutes || 0) + ' min). These rating settings are saved on this PC.</p><div class="two">' +
+  var html = '<p class="mut sm">Late = punch-in after ' + (S.data.defaults ? 'each employee\'s shift start' : 'Office start (now ' + esc(s.OfficeStartTime || '09:30') + ')') + ' + ' + esc(s.LateGraceMinutes || 0) + ' grace min. These rating settings are saved on this PC.</p><div class="two">' +
     '<div><label>Very late after</label><input type="time" id="rsVl" value="' + esc(cfg.veryLate) + '"></div>' +
     '<div><label>Punch-in at or after this is a missed in-punch</label><input type="time" id="rsMi" value="' + esc(cfg.missedInAfter) + '"></div>' +
     '<div><label>Site (OD) days</label><select id="rsOd"><option value="1">Check app check-in time for late arrival (site-log rule)</option><option value="0"' + (cfg.odLate ? '' : ' selected') + '>Do not check OD days</option></select></div></div>' +
