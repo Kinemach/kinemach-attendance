@@ -424,6 +424,21 @@ var SLIPPDF = (function () {
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   function clean(s) { return String(s === undefined || s === null ? '' : s).replace(/[–—]/g, '-').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/₹/g, 'Rs.').replace(/[^\x20-\x7e]/g, '?'); }
   function width(s, bold, size) { var w = 0, t = W[bold ? 'B' : 'R']; s = clean(s); for (var i = 0; i < s.length; i++) w += t[s.charCodeAt(i) - 32] || 556; return w * size / 1000; }
+  function wrapT(s, bold, size, max) {
+    s = clean(s); var out = [], cur = '';
+    s.split(/\s+/).forEach(function (w) {
+      if (!w) return;
+      while (width(w, bold, size) > max && w.length > 1) {
+        var k = w.length; while (k > 1 && width((cur ? cur + ' ' : '') + w.slice(0, k), bold, size) > max) k--;
+        if (k <= 1 && cur) { out.push(cur); cur = ''; continue; }
+        out.push((cur ? cur + ' ' : '') + w.slice(0, k)); cur = ''; w = w.slice(k);
+      }
+      var t = cur ? cur + ' ' + w : w;
+      if (cur && width(t, bold, size) > max) { out.push(cur); cur = w; } else cur = t;
+    });
+    if (cur || !out.length) out.push(cur);
+    return out;
+  }
   function fit(s, bold, size, max) { s = clean(s); if (width(s, bold, size) <= max) return s; while (s.length > 1 && width(s + '...', bold, size) > max) s = s.slice(0, -1); return s + '...'; }
   function inr(n) {
     n = Math.round((+n || 0) * 100) / 100;
@@ -518,8 +533,10 @@ var SLIPPDF = (function () {
       var yy = dy;
       list.filter(function (d) { return d[1] !== undefined && d[1] !== null && d[1] !== ''; }).forEach(function (d) {
         color(GREY); text(x, yy, d[0], 8.5, false);
-        color('0.1 0.1 0.1'); text(x + 108, yy, ': ' + fit(d[1], false, 8.5, half - 128), 8.5, false);
-        yy -= rh;
+        var ind = width(': ', false, 8.5), ls = wrapT(d[1], false, 8.5, half - 128 - ind);
+        color('0.1 0.1 0.1'); text(x + 108, yy, ': ' + ls[0], 8.5, false);
+        for (var q = 1; q < ls.length; q++) text(x + 108 + ind, yy - q * 11, ls[q], 8.5, false);
+        yy -= rh + (ls.length - 1) * 11;
       });
       return yy;
     };
@@ -538,8 +555,9 @@ var SLIPPDF = (function () {
     color('0.1 0.1 0.1');
     for (var i = 0; i < n; i++) {
       var yy = y - 16 - i * tr;
-      if (earn[i]) { text(L + 10, yy, fit(earn[i][1], false, 9, half - 110), 9); money(mid - 8, yy, s.earn[earn[i][0]], 9); }
-      if (ded[i]) { text(mid + 10, yy, fit(ded[i][1], false, 9, half - 110), 9); money(R - 8, yy, s.ded[ded[i][0]], 9); }
+      var lab = function (x, t) { var ls = wrapT(t, false, 9, half - 110).slice(0, 2); if (ls.length > 1) { text(x, yy + 5, ls[0], 9); text(x, yy - 6, ls[1], 9); } else text(x, yy, ls[0], 9); };
+      if (earn[i]) { lab(L + 10, earn[i][1]); money(mid - 8, yy, s.earn[earn[i][0]], 9); }
+      if (ded[i]) { lab(mid + 10, ded[i][1]); money(R - 8, yy, s.ded[ded[i][0]], 9); }
     }
     y -= n * tr + 14;
     line(L, y, R, y);
