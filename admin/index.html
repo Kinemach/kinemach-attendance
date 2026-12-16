@@ -1824,27 +1824,47 @@ function salR(n) { return Math.round((+n || 0) * 100) / 100; }
 function salRs(n) { return SLIPPDF.inr(n); }
 /** Kinemach CTC rules (the backend sends them; these are the defaults): Employee PF 12% of earned Basic + DA, at most 3,000;
     Monthly Incentive 5% of Subtotal A; Professional Tax 200 (300 in March). */
-function salRules() { var r = (SAL.data && SAL.data.rules) || {}, d = { SalaryPFPercent: 12, SalaryPFMax: 3000, SalaryIncentivePercent: 5, SalaryPT: 200, SalaryPTMarch: 300, SalaryOTDayHours: 9, SalaryOTMonthDays: 30, SalaryEmployerPFPercent: 13, SalaryEmployerPFMax: 3000, SalaryGratuityDays: 15, SalaryAttendanceAwardPercent: 2, SalaryRetentionPercent: 2, SalaryPerformancePercent: 5 }; for (var k in d) if (typeof r[k] !== 'number') r[k] = d[k]; return r; }
+function salRules() { var r = (SAL.data && SAL.data.rules) || {}, d = { SalaryPFPercent: 12, SalaryPFMax: 3000, SalaryIncentivePercent: 5, SalaryPT: 200, SalaryPTMarch: 300, SalaryOTDayHours: 9, SalaryOTMonthDays: 30, SalaryEmployerPFPercent: 13, SalaryEmployerPFMax: 3000, SalaryGratuityDays: 15, SalaryAttendanceAwardPercent: 2, SalaryRetentionPercent: 2, SalaryPerformancePercent: 5, SalaryDaysBasis: 30, SalaryFoodPerOTDay: 100, SalaryESIPercent: 0.75, SalaryEmployerESIPercent: 3.25, SalaryOTFromFixed: 1 }; for (var k in d) if (typeof r[k] !== 'number') r[k] = d[k]; return r; }
 function salAutoPf(st, earnedBasic) { var r = salRules(); return Math.min(Math.round(earnedBasic * r.SalaryPFPercent / 100), r.SalaryPFMax); }
-function salIncentive(st) { return st && st.Incentive !== undefined ? +st.Incentive || 0 : Math.round(salFixedGross(st) * salRules().SalaryIncentivePercent / 100); }
+function salIncentive(st) { return st && st.Incentive !== undefined ? +st.Incentive || 0 : Math.round(salFixedGross(st) * ((st && st.IncentivePercent !== undefined) ? st.IncentivePercent : salRules().SalaryIncentivePercent) / 100); }
 /** Amounts typed on the slip in the month they are paid (not taken from the salary details). */
-var SAL_BYHAND = ['Bonus', 'Arrears', 'AttendanceAward', 'RetentionBonus', 'PerformanceBonus'];
+var SAL_BYHAND = ['Bonus', 'Arrears', 'AttendanceAward', 'RetentionBonus', 'PerformanceBonus', 'FuelAllowance', 'TelephoneAllowance'];
+/** Worked out from attendance or the salary details but kept as typed when only the days change on a slip. */
+var SAL_KEEP = ['Overtime', 'Incentive', 'FoodAllowance'];
 /** Overtime pay from attendance: whole OT hours x (full-month in-hand pay / 30 / 9). The backend sends both. */
-function salOtPay(e) { var st = e.structure || {}; return st.OTRate && e.att && e.att.otHours ? Math.round(e.att.otHours * st.OTRate) : 0; }
-/** A new slip from the salary details and the paid days. */
+function salOtPay(e) { var st = e.structure || {}, rl = salRules(); if (!e.att || !e.att.otHours) return 0; return Math.round(e.att.otHours * (rl.SalaryOTFromFixed ? salFixedGross(st) / rl.SalaryOTMonthDays / rl.SalaryOTDayHours : st.OTRate || 0)); }
+/** Present days for a new slip, as in the company salary sheet: 30 + extra days - loss of pay days. */
+function salBasis() { return salRules().SalaryDaysBasis || 30; }
+function salPresent(e) { return e.att.presentDays !== undefined ? e.att.presentDays : e.att.paidDays; }
+/** A new slip from the salary details and the present days, like the company salary sheet:
+    earned = fixed pay A / 30 x present days, split Basic + DA, HRA (Basic x HRA/Basic), Conveyance = the rest. */
 function salCompute(e, paidDays, keep) {
-  var st = e.structure || {}, days = SAL.data.monthDays, ratio = days ? Math.max(0, Math.min(1, paidDays / days)) : 0;
-  var earn = {}, ded = {};
-  SAL.data.earnFields.forEach(function (f) {
-    if (f[0] === 'Overtime') earn[f[0]] = keep && keep.keepOt ? (keep.earn.Overtime || 0) : salOtPay(e);
-    else earn[f[0]] = SAL_BYHAND.indexOf(f[0]) >= 0 ? ((keep && keep.earn[f[0]]) || 0) : Math.round((f[0] === 'Incentive' ? salIncentive(st) : +st[f[0]] || 0) * ratio);
-  });
+  var st = e.structure || {}, rl = salRules(), basis = rl.SalaryDaysBasis || 30, A = salFixedGross(st), pd = Math.max(0, paidDays);
+  var earned = A / basis * pd, earn = {}, ded = {}, extra = {};
+  var kk = keep && keep.keepOt;
+  SAL.data.earnFields.forEach(function (f) { earn[f[0]] = 0; });
+  var others = ['OtherAllowance', 'Medical', 'Special'].reduce(function (t, k) { var x = Math.round((+st[k] || 0) / basis * pd); if (k in earn) earn[k] = x; return t + x; }, 0);
+  // Shares as whole percentages to 0.1 (50% of pay, HRA 40% of Basic), as the sheet works them out.
+  var pct = function (x, of) { return of ? Math.round(x / of * 1000) / 1000 : 0; };
+  earn.Basic = Math.round(earned * pct(+st.Basic || 0, A));
+  earn.HRA = Math.round(+st.Basic ? earn.Basic * pct(+st.HRA || 0, +st.Basic) : earned * pct(+st.HRA || 0, A));
+  earn.Conveyance = Math.max(0, Math.round(earned - earn.Basic - earn.HRA - others));
+  if (!+st.Conveyance && earn.Conveyance && 'OtherAllowance' in earn) { earn.OtherAllowance += earn.Conveyance; earn.Conveyance = 0; }
+  earn.Overtime = kk ? (keep.earn.Overtime || 0) : salOtPay(e);
+  earn.FoodAllowance = kk ? (keep.earn.FoodAllowance || 0) : (e.att.foodAllowance || 0);
+  earn.Incentive = kk ? (keep.earn.Incentive || 0) : (pd > 0 ? salIncentive(st) : 0);
+  SAL_BYHAND.forEach(function (k) { if (k in earn) earn[k] = (keep && keep.earn[k]) || 0; });
+  var gross = SAL.data.earnFields.reduce(function (t, f) { return t + (+earn[f[0]] || 0); }, 0);
   SAL.data.dedFields.forEach(function (f) { ded[f[0]] = f[0] === 'Advance' ? ((keep && keep.ded.Advance) || 0) : (+st[f[0]] || 0); });
   if (st.pfAuto) ded.PF = salAutoPf(st, earn.Basic || 0);
-  var rl = salRules(); if (SAL.data.month.slice(5) === '03' && +ded.PT === rl.SalaryPT) ded.PT = rl.SalaryPTMarch;
-  if (paidDays <= 0) SAL.data.dedFields.forEach(function (f) { if (f[0] !== 'Advance') ded[f[0]] = 0; });
+  if (st.esiAuto) ded.ESI = Math.ceil(gross * rl.SalaryESIPercent / 100);
+  if (SAL.data.month.slice(5) === '03' && +ded.PT === rl.SalaryPT) ded.PT = rl.SalaryPTMarch;
+  extra.ExtraDays = e.att.extraDays || 0; extra.OTHours = e.att.otHours || 0;
+  extra.PenaltyDays = keep && keep.extra ? +keep.extra.PenaltyDays || 0 : 0;
+  ded.Penalty = Math.round(extra.PenaltyDays * A / basis);
+  if (pd <= 0) SAL.data.dedFields.forEach(function (f) { if (f[0] !== 'Advance') ded[f[0]] = 0; });
   var info = {}; ['BankName', 'AccountNo', 'IFSC', 'PAN', 'UAN', 'ESINo'].forEach(function (k) { info[k] = st[k] || ''; });
-  return { empId: e.empId, paidDays: salR(paidDays), lopDays: salR(days - paidDays), earn: earn, ded: ded, info: info, remarks: keep ? keep.remarks || '' : '' };
+  return { empId: e.empId, paidDays: salR(pd), lopDays: salR(e.att.lopDays !== undefined && !keep ? e.att.lopDays : Math.max(0, basis + (e.att.extraDays || 0) - pd)), earn: earn, ded: ded, info: info, extra: extra, remarks: keep ? keep.remarks || '' : '' };
 }
 function salTotals(q) {
   var g = 0, d = 0;
@@ -1881,9 +1901,9 @@ function salDraw() {
     table('saT', [
       { h: '', cls: 'c', html: function (e) { return e.slip ? '<input type="checkbox" data-sel="' + esc(e.empId) + '"' + (SAL.sel[e.empId] ? ' checked' : '') + '>' : ''; } },
       { h: 'ID', v: function (e) { return e.empId; } },
-      { h: 'Name', v: function (e) { return e.name; }, html: function (e) { return esc(e.name) + (e.active ? '' : ' <span class="tag">left</span>') + '<div class="mut sm">' + esc([e.designation, e.dept].filter(Boolean).join(' · ')) + '</div>'; } },
+      { h: 'Name', v: function (e) { return e.name; }, html: function (e) { return esc(e.name) + (e.active ? '' : ' <span class="tag">left</span>') + (e.structure && e.structure.employmentType === 'Contract' ? ' <span class="tag">Contract</span>' : '') + '<div class="mut sm">' + esc([e.designation, e.dept].filter(Boolean).join(' · ')) + '</div>'; } },
       { h: 'Subtotal A', cls: 'r', v: function (e) { return salFixedGross(e.structure); }, html: function (e) { return e.structure ? salRs(salFixedGross(e.structure)) : '<span class="tag warn">Not set</span>'; } },
-      { h: 'Paid days', cls: 'r', v: function (e) { return e.slip ? e.slip.paidDays : e.att.paidDays; }, html: function (e) { return e.slip ? esc(e.slip.paidDays) : '<span class="mut">' + esc(e.att.paidDays) + '</span>'; } },
+      { h: 'Paid days', cls: 'r', v: function (e) { return e.slip ? e.slip.paidDays : salPresent(e); }, html: function (e) { return e.slip ? esc(e.slip.paidDays) : '<span class="mut">' + esc(salPresent(e)) + '</span>'; } },
       { h: 'LOP days', cls: 'r', v: function (e) { return e.slip ? e.slip.lopDays : e.att.lopDays; }, html: function (e) { var a = e.att; return (e.slip ? esc(e.slip.lopDays) : '<span class="mut">' + esc(a.lopDays) + '</span>') + '<div class="mut sm" title="Absent, unpaid leave, half days, days before joining">' + [a.absent ? a.absent + ' A' : '', a.unpaidLeave ? a.unpaidLeave + ' LOP' : '', a.halfDay ? a.halfDay + ' HD' : '', a.beforeJoin ? a.beforeJoin + ' before join' : ''].filter(Boolean).join(', ') + '</div>'; } },
       { h: 'Gross', cls: 'r', v: function (e) { return e.slip ? e.slip.gross : -1; }, html: function (e) { return e.slip ? salRs(e.slip.gross) : ''; } },
       { h: 'Deductions', cls: 'r', v: function (e) { return e.slip ? e.slip.totalDeductions : -1; }, html: function (e) { return e.slip ? salRs(e.slip.totalDeductions) : ''; } },
@@ -1923,24 +1943,29 @@ function salStructure(e) {
   var f = function (k, label, hint) { return '<div><label>' + esc(label) + '</label>' + salNum('st' + k, st[k] || '') + (hint ? '<div class="hint">' + hint + '</div>' : '') + '</div>'; };
   var t = function (k, label) { return '<div><label>' + esc(label) + '</label><input id="st' + k + '" maxlength="40" value="' + esc(st[k] || '') + '"></div>'; };
   var old = ['Medical', 'Special'].filter(function (k) { return +st[k]; });
-  var html = '<p class="mut sm" style="margin:8px 0 0">Full monthly amounts in rupees from the CTC letter. Each month they are reduced for loss of pay days.' + (st.updatedOn ? ' Last changed by ' + esc(st.updatedBy) + ' on ' + esc(st.updatedOn) + '.' : '') + '</p>' +
+  var html = '<p class="mut sm" style="margin:8px 0 0">Full monthly amounts in rupees from the CTC letter (fixed pay). Each month pay = fixed pay ÷ 30 × present days.' + (st.updatedOn ? ' Last changed by ' + esc(st.updatedBy) + ' on ' + esc(st.updatedOn) + '.' : '') + '</p>' +
+    '<div class="two"><div><label>Employment type</label><select id="stEmpType"><option value="Permanent">Permanent employee</option><option value="Contract"' + (st.employmentType === 'Contract' ? ' selected' : '') + '>Labour contract</option></select><div class="hint">B (company benefits) is worked out only for permanent employees.</div></div></div>' +
     '<h4 style="margin:14px 0 0">A: Monthly salary</h4><div class="two">' + f('Basic', 'Basic + DA', '50% of A') + f('HRA', 'House Rent Allowance', '40% of Basic + DA') + f('Conveyance', 'Conveyance Allowance') + f('OtherAllowance', 'Other Allowance') +
     (old.indexOf('Medical') >= 0 ? f('Medical', 'Medical Allowance (old)') : '') + (old.indexOf('Special') >= 0 ? f('Special', 'Special Allowance (old)') : '') + '</div>' +
-    '<h4 style="margin:14px 0 0">B: Other benefits (company cost, not paid monthly)</h4><div class="two">' + f('HealthInsurance', 'Health insurance (per year)', 'Employer PF, gratuity and the yearly awards and bonuses are worked out automatically below.') + '</div>' +
+    '<div id="stBBox"><h4 style="margin:14px 0 0">B: Other benefits (company cost, not paid monthly)</h4><div class="two">' + f('HealthInsurance', 'Health insurance (per year)', 'Employer PF, gratuity and the yearly awards and bonuses are worked out automatically below.') + '</div></div>' +
     '<h4 style="margin:14px 0 0">D: Deductions (per month)</h4><div class="two">' +
     '<div><label>Employee PF</label><select id="stPfAuto"><option value="Y">Auto: ' + rl.SalaryPFPercent + '% of Basic + DA, at most ' + rl.SalaryPFMax.toLocaleString('en-IN') + '</option><option value="N"' + (st.pfAuto ? '' : ' selected') + '>Fixed amount</option><option value="0">No PF</option></select>' + salNum('stPF', st.pfAuto ? '' : st.PF || '') + '</div>' +
+    '<div><label>ESIC</label><select id="stEsiAuto"><option value="0">No ESIC</option><option value="Y"' + (st.esiAuto ? ' selected' : '') + '>Auto: ' + rl.SalaryESIPercent + '% of gross</option><option value="N"' + (!st.esiAuto && +st.ESI ? ' selected' : '') + '>Fixed amount</option></select>' + salNum('stESI', !st.esiAuto && +st.ESI ? st.ESI : '') + '</div>' +
+    f('Mediclaim', 'Mediclaim (per month)') +
     f('PT', 'Professional Tax', 'Usually ' + rl.SalaryPT + '. March slips take ' + rl.SalaryPTMarch + ' automatically.') + f('TDS', 'Income Tax (TDS)') + f('OtherDeduction', 'Other Deduction') + '</div>' +
+    '<h4 style="margin:14px 0 0">E: Incentive</h4><div class="two"><div><label>Incentive % of A (per month, after task completion)</label>' + salNum('stIncPct', st.IncentivePercent !== undefined ? st.IncentivePercent : rl.SalaryIncentivePercent) + '<div class="hint">Usually ' + rl.SalaryIncentivePercent + '%. Change it on the slip if the tasks were not done.</div></div></div>' +
     '<div class="card" style="margin-top:14px;padding:10px 14px"><table style="width:100%;font-size:13px;border-collapse:collapse"><thead><tr><th style="text-align:left">CTC</th><th style="text-align:right">Per annum</th><th style="text-align:right">Per month</th></tr></thead><tbody id="stSum"></tbody></table>' +
-    '<div class="hint">Monthly Incentive (E) is ' + rl.SalaryIncentivePercent + '% of A, after task completion: change it on the slip if the tasks were not done. Attendance Award, Retention Bonus and Performance Bonus are paid yearly: type them on the slip of the month they are paid. Employer PF, health insurance and gratuity are company costs and are not on the slip.</div></div>' +
+    '<div class="hint">Attendance Award, Retention Bonus and Performance Bonus are paid yearly: type them on the slip of the month they are paid. Employer PF, health insurance and gratuity are company costs and are not on the slip.</div></div>' +
     '<h4 style="margin:14px 0 0">Bank details (shown on the slip)</h4><div class="two">' + t('BankName', 'Bank name') + t('AccountNo', 'Account number') + t('IFSC', 'IFSC') + t('PAN', 'PAN') + t('UAN', 'UAN (PF)') + '</div>';
   modal('Salary details: ' + e.name + ' (' + e.empId + ')', html, {
     wide: true,
     save: function () {
       var v = {};
-      ['Basic', 'HRA', 'Conveyance', 'OtherAllowance', 'PF', 'PT', 'TDS', 'OtherDeduction', 'BankName', 'AccountNo', 'IFSC', 'PAN', 'UAN'].forEach(function (k) { v[k] = val('st' + k); });
+      ['Basic', 'HRA', 'Conveyance', 'OtherAllowance', 'PF', 'ESI', 'Mediclaim', 'PT', 'TDS', 'OtherDeduction', 'BankName', 'AccountNo', 'IFSC', 'PAN', 'UAN'].forEach(function (k) { v[k] = val('st' + k); });
       ['Medical', 'Special'].forEach(function (k) { v[k] = $('st' + k) ? val('st' + k) : (st[k] || ''); });
-      v.HealthInsurance = val('stHealthInsurance');
-      v.ESINo = st.ESINo || ''; v.ESI = ''; v.esiAuto = false;
+      v.HealthInsurance = val('stHealthInsurance'); v.employmentType = val('stEmpType');
+      v.ESINo = st.ESINo || ''; v.esiAuto = val('stEsiAuto') === 'Y'; if (val('stEsiAuto') !== 'N') v.ESI = '';
+      v.incentivePercent = val('stIncPct');
       v.pfAuto = val('stPfAuto') === 'Y';
       if (val('stPfAuto') !== 'N') v.PF = '';
       return api('saveSalaryStructure', { empId: e.empId, values: v }).then(function (r) { return r.message; });
@@ -1954,46 +1979,55 @@ function salStructure(e) {
     var R0 = Math.round, basic = num('Basic'), a = ['Basic', 'HRA', 'Conveyance', 'OtherAllowance', 'Medical', 'Special'].reduce(function (s, k) { return s + num(k); }, 0);
     var aY = a * 12, pfm = val('stPfAuto');
     var pf = pfm === 'Y' ? Math.min(R0(basic * rl.SalaryPFPercent / 100), rl.SalaryPFMax) : pfm === 'N' ? num('PF') : 0;
-    var ePf = basic ? Math.min(R0(basic * rl.SalaryEmployerPFPercent / 100), rl.SalaryEmployerPFMax) : 0, hiY = num('HealthInsurance');
-    var grY = R0(basic * rl.SalaryGratuityDays / 26), awY = R0(aY * rl.SalaryAttendanceAwardPercent / 100), reY = R0(aY * rl.SalaryRetentionPercent / 100), peY = R0(aY * rl.SalaryPerformancePercent / 100);
+    var perm = val('stEmpType') !== 'Contract', P = perm ? 1 : 0;   // labour contract: no B
+    var ePf = P * (basic ? Math.min(R0(basic * rl.SalaryEmployerPFPercent / 100), rl.SalaryEmployerPFMax) : 0), hiY = P * num('HealthInsurance');
+    var grY = P * R0(basic * rl.SalaryGratuityDays / 26), awY = P * R0(aY * rl.SalaryAttendanceAwardPercent / 100), reY = P * R0(aY * rl.SalaryRetentionPercent / 100), peY = P * R0(aY * rl.SalaryPerformancePercent / 100);
+    $('stBBox').classList.toggle('hide', !perm);
     var B = [['Employer\'s contribution to PF @' + rl.SalaryEmployerPFPercent + '% or ' + rl.SalaryEmployerPFMax, ePf * 12, ePf], ['Health insurance', hiY, R0(hiY / 12)],
       ['Gratuity @ Basic + DA / 26 x ' + rl.SalaryGratuityDays, grY, R0(grY / 12)], ['Attendance Award @ ' + rl.SalaryAttendanceAwardPercent + '% of A', awY, R0(awY / 12)],
       ['Retention Bonus @ ' + rl.SalaryRetentionPercent + '% of A', reY, R0(reY / 12)], ['Performance Bonus @ ' + rl.SalaryPerformancePercent + '% of A', peY, R0(peY / 12)]];
     var bY = B.reduce(function (t, x) { return t + x[1]; }, 0), bM = B.reduce(function (t, x) { return t + x[2]; }, 0);
     var pt = num('PT'), ptY = pt ? pt * 11 + (pt === rl.SalaryPT ? rl.SalaryPTMarch : pt) : 0, oth = num('TDS') + num('OtherDeduction');
-    var dY = pf * 12 + ptY + oth * 12, d = pf + pt + oth, inc = R0(a * rl.SalaryIncentivePercent / 100);
+    var ipct = $('stIncPct').value.trim() === '' ? rl.SalaryIncentivePercent : num('IncPct'), inc = R0(a * ipct / 100), esm = val('stEsiAuto');
+    var esi = esm === 'Y' ? Math.ceil((a + inc) * rl.SalaryESIPercent / 100) : esm === 'N' ? num('ESI') : 0, med = num('Mediclaim');
+    if (esm === 'Y' && perm) { var eE = Math.ceil(a * rl.SalaryEmployerESIPercent / 100); B.push(['Employer ESIC @' + rl.SalaryEmployerESIPercent + '%', eE * 12, eE]); bY += eE * 12; bM += eE; }
+    oth += esi + med;
+    var dY = pf * 12 + ptY + oth * 12, d = pf + pt + oth;
     var fY = aY - dY, f = a - d, gY = fY + inc * 12, g = f + inc, hY = gY + awY + reY + peY;
     var w = function (n) { return '₹ ' + R0(n).toLocaleString('en-IN'); };
     var row = function (l, y, m, b) { var o = b ? '<b>' : '', c = b ? '</b>' : ''; return '<tr' + (b ? ' style="border-top:1px solid var(--line)"' : '') + '><td>' + o + l + c + '</td><td style="text-align:right">' + o + w(y) + c + '</td><td style="text-align:right">' + o + w(m) + c + '</td></tr>'; };
     $('stSum').innerHTML = row('Basic Salary + DA', basic * 12, basic) + row('House Rent Allowance', num('HRA') * 12, num('HRA')) + row('Conveyance Allowance', num('Conveyance') * 12, num('Conveyance')) +
       (a - basic - num('HRA') - num('Conveyance') ? row('Other Allowance', (a - basic - num('HRA') - num('Conveyance')) * 12, a - basic - num('HRA') - num('Conveyance')) : '') +
-      row('A: Subtotal A', aY, a, true) + B.map(function (x) { return row(x[0], x[1], x[2]); }).join('') + row('B: Subtotal B', bY, bM, true) +
+      row('A: Subtotal A', aY, a, true) + (perm ? B.map(function (x) { return row(x[0], x[1], x[2]); }).join('') + row('B: Subtotal B', bY, bM, true) : row('B: Not applicable (labour contract)', 0, 0, true)) +
       row('C: Cost to Company (A + B)', aY + bY, a + bM, true) +
       row('Employee\'s contribution to PF @' + rl.SalaryPFPercent + '% or ' + rl.SalaryPFMax, pf * 12, pf) + row('Professional Tax (March ' + rl.SalaryPTMarch + ')', ptY, pt) +
-      (oth ? row('Income Tax (TDS) and other deductions', oth * 12, oth) : '') + row('D: Subtotal D', dY, d, true) +
-      row('E: Monthly Incentive (after task completion)', inc * 12, inc, true) + row('F: Net take home salary before tax (A - D)', fY, f, true) +
+      (esi ? row('ESIC @' + rl.SalaryESIPercent + '%', esi * 12, esi) : '') + (med ? row('Mediclaim', med * 12, med) : '') +
+      (oth - esi - med ? row('Income Tax (TDS) and other deductions', (oth - esi - med) * 12, oth - esi - med) : '') + row('D: Subtotal D', dY, d, true) +
+      row('E: Monthly Incentive @ ' + ipct + '% (after task completion)', inc * 12, inc, true) + row('F: Net take home salary before tax (A - D)', fY, f, true) +
       row('G: Net take home salary before tax (A - D + E)', gY, g, true) + row('H: Total annual earnings incl. all bonuses', hY, R0(hY / 12), true) +
-      '<tr><td>Overtime rate per hour (F / ' + rl.SalaryOTMonthDays + ' / ' + rl.SalaryOTDayHours + ')</td><td></td><td style="text-align:right">Rs. ' + salRs(R0(f / rl.SalaryOTMonthDays / rl.SalaryOTDayHours * 100) / 100) + '</td></tr>';
-    $('stPF').classList.toggle('hide', pfm !== 'N');
+      '<tr><td>Per-day wage (A / ' + salBasis() + ')</td><td></td><td style="text-align:right">Rs. ' + salRs(R0(a / salBasis() * 100) / 100) + '</td></tr>' +
+      '<tr><td>Overtime rate per hour (' + (rl.SalaryOTFromFixed ? 'A' : 'F') + ' / ' + rl.SalaryOTMonthDays + ' / ' + rl.SalaryOTDayHours + ')</td><td></td><td style="text-align:right">Rs. ' + salRs(R0((rl.SalaryOTFromFixed ? a : f) / rl.SalaryOTMonthDays / rl.SalaryOTDayHours * 100) / 100) + '</td></tr>';
+    $('stPF').classList.toggle('hide', pfm !== 'N'); $('stESI').classList.toggle('hide', esm !== 'N');
   };
-  $('modal').querySelector('.bd').oninput = upd; $('stPfAuto').onchange = upd; upd();
+  $('modal').querySelector('.bd').oninput = upd; $('stPfAuto').onchange = upd; $('stEmpType').onchange = upd; $('stEsiAuto').onchange = upd; upd();
 }
 /** Edit one month's slip. Changing paid days recalculates the earnings, incentive and PF from the salary details. */
 function salSlip(e) {
   var d = SAL.data, q;
   if (e.slip) {
-    q = { empId: e.empId, paidDays: e.slip.paidDays, lopDays: e.slip.lopDays, earn: Object.assign({}, e.slip.earn), ded: Object.assign({}, e.slip.ded), remarks: e.slip.remarks, info: {} };
+    q = { empId: e.empId, paidDays: e.slip.paidDays, lopDays: e.slip.lopDays, earn: Object.assign({}, e.slip.earn), ded: Object.assign({}, e.slip.ded), remarks: e.slip.remarks, info: {}, extra: Object.assign({ ExtraDays: 0, PenaltyDays: 0, OTHours: 0 }, e.slip.extra || {}) };
     ['BankName', 'AccountNo', 'IFSC', 'PAN', 'UAN', 'ESINo'].forEach(function (k) { q.info[k] = e.slip[k] || ''; });
   } else {
     if (!e.structure) { toast('Enter the salary details of ' + e.name + ' first (Salary details button).', true); return; }
-    q = salCompute(e, e.att.paidDays);
+    q = salCompute(e, salPresent(e));
   }
   var a = e.att;
   var rows = function (fields, grp) { return fields.map(function (f) { return '<div style="display:flex;align-items:center;gap:10px;margin-top:6px"><label style="flex:1;margin:0">' + esc(f[1]) + '</label><div style="width:150px">' + salNum('sl' + grp + f[0], q[grp][f[0]]) + '</div></div>'; }).join(''); };
   var html = '<p class="mut sm" style="margin:8px 0 0">' + esc(monthName(d.month)) + ' has ' + d.monthDays + ' days. Attendance: ' + a.present + ' present (' + a.halfDay + ' half days), ' + a.paidLeave + ' paid leave, ' + a.unpaidLeave + ' unpaid leave, ' + a.absent + ' absent, ' + a.holidays + ' holidays, ' + a.weeklyOffs + ' weekly offs' + (a.beforeJoin ? ', ' + a.beforeJoin + ' days before joining' : '') + (a.notYet ? ', ' + a.notYet + ' days still to come' : '') + '. Suggested loss of pay: <b>' + a.lopDays + '</b> days.</p>' +
-    (a.otHours !== undefined ? '<p class="mut sm" style="margin:4px 0 0">Overtime from attendance: <b>' + a.otHours + ' h</b> on ' + a.otDays + ' day(s)' + (e.structure && e.structure.OTRate ? ' × Rs. ' + salRs(e.structure.OTRate) + ' per hour = <b>Rs. ' + salRs(salOtPay(e)) + '</b> (take home F ' + salRs(e.structure.InHand) + ')' : '') + '. F ÷ 30 ÷ 9. Only time above 9 h a day counts, when it is at least 3 h, in whole hours.</p>' : '') +
-    '<div class="two"><div><label>Paid days</label>' + salNum('slPaid', q.paidDays) + '</div><div><label>Loss of pay days</label>' + salNum('slLop', q.lopDays) + '</div></div>' +
-    '<div class="hint">Changing the days works out Basic + DA, allowances, incentive and PF again from the salary details. Yearly awards and bonuses are typed here in the month they are paid' + (e.structure ? '' : ' (no salary details saved: amounts stay as they are)') + '.</div>' +
+    (a.otHours !== undefined ? '<p class="mut sm" style="margin:4px 0 0">Overtime from attendance: <b>' + a.otHours + ' h</b> on ' + a.otDays + ' day(s)' + (e.structure && e.structure.OTRate ? ' × Rs. ' + salRs(e.structure.OTRate) + ' per hour = <b>Rs. ' + salRs(salOtPay(e)) + '</b> (fixed pay ÷ 30 ÷ 9)' : '') + '. Only time above 9 h a day counts, when it is at least 3 h, in whole hours.</p>' : '') +
+    '<div class="two"><div><label>Present days (paid)</label>' + salNum('slPaid', q.paidDays) + '</div><div><label>Loss of pay days (leaves + half days ÷ 2)</label>' + salNum('slLop', q.lopDays) + '</div>' +
+    '<div><label>Extra days (worked on a weekly off or holiday)</label>' + salNum('slExtra', q.extra.ExtraDays) + '</div><div><label>Penalty days</label>' + salNum('slPen', q.extra.PenaltyDays) + '</div></div>' +
+    '<div class="hint">Present days = ' + salBasis() + ' + extra days − loss of pay days. Pay = fixed pay ÷ ' + salBasis() + ' × present days. Penalty = penalty days × fixed pay ÷ ' + salBasis() + '. Changing the days works out Basic + DA, HRA, Conveyance, PF and ESIC again; overtime, food allowance and incentive stay as they are. Yearly awards and bonuses are typed here in the month they are paid' + (e.structure ? '' : ' (no salary details saved: amounts stay as they are)') + '.</div>' +
     '<div class="two" style="gap:0 24px"><div><h4 style="margin:14px 0 0">Earnings</h4>' + rows(d.earnFields, 'earn') + '</div><div><h4 style="margin:14px 0 0">Deductions</h4>' + rows(d.dedFields, 'ded') + '</div></div>' +
     '<label>Remarks on the slip (optional)</label><input id="slRem" maxlength="200" value="' + esc(q.remarks || '') + '">' +
     '<p style="margin:14px 0 0;font-size:15px">Gross <b id="slG"></b> &nbsp; − Deductions <b id="slD"></b> &nbsp; = Net pay <b id="slN"></b></p><div class="mut sm" id="slW"></div>';
@@ -2001,6 +2035,7 @@ function salSlip(e) {
     d.earnFields.forEach(function (f) { q.earn[f[0]] = parseFloat(val('slearn' + f[0])) || 0; });
     d.dedFields.forEach(function (f) { q.ded[f[0]] = parseFloat(val('slded' + f[0])) || 0; });
     q.paidDays = parseFloat(val('slPaid')) || 0; q.lopDays = parseFloat(val('slLop')) || 0; q.remarks = val('slRem');
+    q.extra.ExtraDays = parseFloat(val('slExtra')) || 0; q.extra.PenaltyDays = parseFloat(val('slPen')) || 0;
   };
   var fill = function () {
     d.earnFields.forEach(function (f) { $('slearn' + f[0]).value = q.earn[f[0]]; });
@@ -2009,7 +2044,7 @@ function salSlip(e) {
   var show = function () { var t = salTotals(q); $('slG').textContent = salRs(t.gross); $('slD').textContent = salRs(t.ded); $('slN').textContent = 'Rs. ' + salRs(t.net); $('slW').textContent = SLIPPDF.words(t.net); };
   var save = function (status) {
     read();
-    return api('savePayslips', { month: d.month, status: status, slips: [{ empId: e.empId, paidDays: q.paidDays, lopDays: q.lopDays, earn: q.earn, ded: q.ded, info: q.info, remarks: q.remarks, status: status }] }).then(function (r) { return r.message; });
+    return api('savePayslips', { month: d.month, status: status, slips: [{ empId: e.empId, paidDays: q.paidDays, lopDays: q.lopDays, earn: q.earn, ded: q.ded, info: q.info, extra: q.extra, remarks: q.remarks, status: status }] }).then(function (r) { return r.message; });
   };
   modal((e.slip ? 'Salary slip ' : 'Make salary slip ') + monthName(d.month) + ': ' + e.name, html, {
     wide: true, saveText: e.slip && e.slip.status === 'Published' ? 'Save (stays published)' : 'Save as draft',
@@ -2023,12 +2058,14 @@ function salSlip(e) {
   };
   var redo = function () {
     if (!e.structure) return;
-    var keep = { earn: Object.assign({}, q.earn), ded: Object.assign({}, q.ded), remarks: q.remarks, keepOt: true };
+    var keep = { earn: Object.assign({}, q.earn), ded: Object.assign({}, q.ded), remarks: q.remarks, keepOt: true, extra: q.extra };
     var n = salCompute(e, q.paidDays, keep); q.earn = n.earn; q.ded = n.ded; fill();
   };
-  $('slPaid').oninput = function () { read(); q.lopDays = salR(d.monthDays - q.paidDays); $('slLop').value = q.lopDays; redo(); show(); };
-  $('slLop').oninput = function () { read(); q.paidDays = salR(d.monthDays - q.lopDays); $('slPaid').value = q.paidDays; redo(); show(); };
-  $('modal').querySelector('.bd').addEventListener('input', function (ev) { if (ev.target.id !== 'slPaid' && ev.target.id !== 'slLop') { read(); show(); } });
+  $('slPaid').oninput = function () { read(); q.lopDays = salR(Math.max(0, salBasis() + q.extra.ExtraDays - q.paidDays)); $('slLop').value = q.lopDays; redo(); show(); };
+  var fromLop = function () { read(); q.paidDays = salR(Math.max(0, salBasis() + q.extra.ExtraDays - q.lopDays)); $('slPaid').value = q.paidDays; redo(); show(); };
+  $('slLop').oninput = fromLop; $('slExtra').oninput = fromLop;
+  $('slPen').oninput = function () { read(); q.ded.Penalty = Math.round(q.extra.PenaltyDays * salFixedGross(e.structure) / salBasis()); if ($('sldedPenalty')) $('sldedPenalty').value = q.ded.Penalty; show(); };
+  $('modal').querySelector('.bd').addEventListener('input', function (ev) { if (['slPaid', 'slLop', 'slExtra', 'slPen'].indexOf(ev.target.id) < 0) { read(); show(); } });
   show();
 }
 function salMakeAll() {
@@ -2045,7 +2082,7 @@ function salMakeAll() {
     save: function () {
       var list = fresh.concat($('mkRedo') && $('mkRedo').checked ? drafts : []);
       if (!list.length) throw new Error('No new slips to make. Tick the box to make the drafts again.');
-      var slips = list.map(function (e) { var q = salCompute(e, e.att.paidDays, e.slip ? { earn: e.slip.earn, ded: e.slip.ded, remarks: e.slip.remarks } : null); q.status = 'Draft'; return q; });
+      var slips = list.map(function (e) { var q = salCompute(e, salPresent(e), e.slip ? { earn: e.slip.earn, ded: e.slip.ded, remarks: e.slip.remarks, extra: e.slip.extra } : null); q.status = 'Draft'; return q; });
       return api('savePayslips', { month: d.month, status: 'Draft', slips: slips }).then(function (r) { return r.message; });
     }
   });
