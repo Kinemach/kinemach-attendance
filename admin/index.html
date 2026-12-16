@@ -1036,17 +1036,20 @@ function leaveCode(type) {
 function calInfo() {
   var s = S.data.settings || {}, off = {}, hol = {};
   String(s.WeeklyOff || '').split(',').forEach(function (d) { var i = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'].indexOf(d.trim().toLowerCase()); if (i >= 0) off[i] = 1; });
-  (S.data.holidays || []).forEach(function (h) { hol[h.date] = h.name; });
+  (S.data.holidays || []).forEach(function (h) { if (h.type !== 'Optional') hol[h.date] = h.name; });
   var start = mins(s.OfficeStartTime);
   return { off: off, hol: hol, grace: parseFloat(s.LateGraceMinutes) || 0, lateAfter: start < 0 ? -1 : start + (parseFloat(s.LateGraceMinutes) || 0) };
 }
 /** The calendar of one employee: their own weekly off (from adminMonth / history) when the backend sends one. */
 function calFor(C, emp) {
   var w = emp && emp.weeklyOff, st = emp ? mins(emp.shiftStart) : -1, en = emp ? mins(emp.shiftEnd) : -1;
-  if (!w && st < 0) return C;
+  var opt = (emp && emp.optHolidays) || [];
+  if (!w && st < 0 && !opt.length) return C;
+  var hol = C.hol;
+  if (opt.length) { hol = {}; for (var k in C.hol) hol[k] = C.hol[k]; var names = {}; (S.data.holidays || []).forEach(function (h) { names[h.date] = h.name; }); opt.forEach(function (d) { hol[d] = names[d] || 'Holiday'; }); }
   var off = C.off;
   if (w) { off = {}; if (!/^none$/i.test(w)) String(w).split(',').forEach(function (d) { var i = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'].indexOf(d.trim().toLowerCase()); if (i >= 0) off[i] = 1; }); }
-  var o = { off: off, hol: C.hol, lateAfter: C.lateAfter, grace: C.grace };
+  var o = { off: off, hol: hol, lateAfter: C.lateAfter, grace: C.grace, start: C.start, end: C.end, shiftMins: C.shiftMins };
   if (st >= 0) {
     o.start = st; o.lateAfter = st + (C.grace || 0);
     if (en >= 0) { o.end = en; o.shiftMins = en > st ? en - st : en + 1440 - st; }
@@ -1167,7 +1170,7 @@ function drawRegister(r) {
     var name = '<a href="#" data-emp="' + esc(e.employee.empId) + '">' + esc(e.employee.name) + '</a> <span class="mut sm">' + esc(e.employee.empId) + '</span>' + (detail && e.employee.dept ? '<br><span class="mut sm">' + esc(e.employee.dept) + '</span>' : '');
     if (!detail) {
       return '<tr><td class="nm">' + name + '</td>' + e.days.map(function (d, i) {
-        var o = e.info[i], cls = (cellAttr(e, d) ? 'cell ' : '') + (KCLS[o.code] || (o.kind === 'Leave' ? 'k-LV' : '')) + ((e.C || C).off[weekdayOf(d.date)] || C.hol[d.date] ? ' off' : '');
+        var o = e.info[i], cls = (cellAttr(e, d) ? 'cell ' : '') + (KCLS[o.code] || (o.kind === 'Leave' ? 'k-LV' : '')) + ((e.C || C).off[weekdayOf(d.date)] || (e.C || C).hol[d.date] ? ' off' : '');
         return '<td class="' + cls + '" title="' + esc(tip(d, o)) + '"' + cellAttr(e, d) + '>' + esc(o.code) + (o.late ? '<sup class="lt">L</sup>' : '') + (o.inTime && !o.outTime && d.date < r.today ? '<sup style="color:var(--bad)">*</sup>' : '') + '</td>';
       }).join('') + sumCells(e.tot, 1, e) + '</tr>';
     }
@@ -1175,7 +1178,7 @@ function drawRegister(r) {
       return '<tr class="' + (first ? 'blk' : '') + '">' + (first ? '<td class="nm" rowspan="5">' + name + '</td>' : '') + '<td class="rl">' + label + '</td>' +
         e.days.map(function (d, i) { var o = e.info[i]; return fn(d, o); }).join('') + (first ? sumCells(e.tot, 5, e) : '') + '</tr>';
     };
-    var plain = function (cls, txt, d, o) { return '<td class="' + cls + ((e.C || C).off[weekdayOf(d.date)] || C.hol[d.date] ? ' off' : '') + '"' + cellAttr(e, d) + ' title="' + esc(tip(d, o)) + '">' + txt + '</td>'; };
+    var plain = function (cls, txt, d, o) { return '<td class="' + cls + ((e.C || C).off[weekdayOf(d.date)] || (e.C || C).hol[d.date] ? ' off' : '') + '"' + cellAttr(e, d) + ' title="' + esc(tip(d, o)) + '">' + txt + '</td>'; };
     return row('Status', function (d, o) { return plain('cell st ' + (KCLS[o.code] || (o.kind === 'Leave' ? 'k-LV' : '')), esc(o.code), d, o); }, true) +
       row('In', function (d, o) { return plain('cell tm' + (o.late ? ' late' : ''), esc(o.inTime), d, o); }) +
       row('Out', function (d, o) { return plain('cell tm' + (o.inTime && !o.outTime && d.date < r.today ? ' miss' : ''), esc(o.outTime || (o.inTime && d.date < r.today ? '?' : '')), d, o); }) +
@@ -1297,7 +1300,7 @@ function statusReport(r, emps) {
   var rows = [], merges = [], heights = [];
   var cell = function (v, s) { return { v: v, s: s }; };
   var B = { border: 'thin', h: 'center', sz: 9 };
-  var offFill = function (d, e) { return C.hol[d.date] ? 'FDF2E0' : ((e && e.C) || C).off[weekdayOf(d.date)] ? 'F3F4F6' : ''; };
+  var offFill = function (d, e) { var c = (e && e.C) || C; return c.hol[d.date] ? 'FDF2E0' : c.off[weekdayOf(d.date)] ? 'F3F4F6' : ''; };
   rows.push([cell((S.company || '') + ' · Monthly register', { b: true, sz: 14 })]); merges.push('A1:' + lastCol + '1');
   rows.push([cell(monthName(r.month) + '   (Work = up to ' + R.basicHours + ' h a day; OT = time above ' + R.basicHours + ' h when it is at least ' + R.otMinHours + ' h)', { b: true, sz: 11 })]); merges.push('A2:' + lastCol + '2');
   var h = [cell('Employee', st(B, { b: true, h: 'left', fill: 'F8FAFB' })), cell('', st(B, { fill: 'F8FAFB' }))];
@@ -2057,7 +2060,9 @@ function editEmployee(e) {
   var deptRows = S.data.departments || [], hasOrg = !!S.data.departments;
   var isHod = !!(e.dept && (e.hodOf || []).some(function (x) { return x.toLowerCase() === e.dept.toLowerCase(); }));
   var hasWo = (S.data.employees || []).some(function (x) { return x.weeklyOff !== undefined; }), coWo = (S.data.settings || {}).WeeklyOff || '';
-  var DF = S.data.defaults || null, hasShift = !!DF;   // backend v17+: every employee has their own shift and weekly off
+  var DF = S.data.defaults || null, hasShift = !!DF;
+  var hasHg = (S.data.employees || []).some(function (x) { return x.holidayGroup !== undefined; }), hgs = {};
+  (S.data.employees || []).forEach(function (x) { String(x.holidayGroup || '').split(',').forEach(function (g) { g = g.trim(); if (g) hgs[g] = 1; }); });   // backend v17+: every employee has their own shift and weekly off
   if (hasShift && isNew) { e.weeklyOff = DF.weeklyOff; e.shiftStart = DF.shiftStart; e.shiftEnd = DF.shiftEnd; }
   var ownWo = (e.weeklyOff && e.weeklyOff !== 'None' ? e.weeklyOff : hasShift ? '' : coWo).split(',').map(function (x) { return x.trim(); });
   var html = '<div class="two"><div><label>Employee ID</label><input id="eId" value="' + esc(e.empId || '') + '"' + (isNew ? '' : ' readonly') + ' placeholder="e.g. 1005"></div>' +
@@ -2073,6 +2078,7 @@ function editEmployee(e) {
       '<div class="hint">Late = check-in after shift start + ' + esc((S.data.settings || {}).LateGraceMinutes || 0) + ' grace minutes. Time beyond the shift length counts towards OT in the register.</div>' +
       '<label>Weekly off</label><div class="chips" id="eWo">' + ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(function (d) {
         return '<button type="button" data-d="' + d + '" class="' + (ownWo.indexOf(d) >= 0 ? 'on' : '') + '">' + d + '</button>'; }).join('') + '</div><div class="hint">Pick none if the employee has no weekly off. Used for attendance, the register, leave days, rating and salary paid days.</div>' : '') +
+    (hasHg ? '<label>Holiday group (optional)</label><input id="eHg" list="hgList" maxlength="80" value="' + esc(e.holidayGroup || '') + '" placeholder="e.g. Malayalee"><datalist id="hgList">' + Object.keys(hgs).map(function (g) { return '<option value="' + esc(g) + '">'; }).join('') + '</datalist><div class="hint">Optional holidays (Holidays page) can be given to a group, e.g. Onam for Malayalee.</div>' : '') +
     (hasWo && !hasShift ? '<label>Weekly off</label><select id="eWoM" style="max-width:340px"><option value="">Company weekly off (' + esc(coWo || 'none') + ')</option><option value="own"' + (e.weeklyOff && e.weeklyOff !== 'None' ? ' selected' : '') + '>Own weekly off day(s)</option><option value="None"' + (e.weeklyOff === 'None' ? ' selected' : '') + '>No weekly off (works all 7 days)</option></select>' +
       '<div class="chips" id="eWo" style="margin-top:6px">' + ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(function (d) {
         return '<button type="button" data-d="' + d + '" class="' + (ownWo.indexOf(d) >= 0 ? 'on' : '') + '">' + d + '</button>'; }).join('') + '</div><div class="hint">Used for this employee\'s attendance, register, leave days, rating and salary paid days.</div>' : '') +
@@ -2082,6 +2088,7 @@ function editEmployee(e) {
     save: function () {
       var q = { isNew: isNew, empId: val('eId'), name: val('eName'), dept: val('eDept'), join: val('eJoin'), role: val('eRole'), active: val('eAct') === 'Y', pin: val('ePin') };
       if (hasOrg) { q.designation = val('eDesig'); q.isHod = val('eHod') === 'Y'; q.accountant = val('eAcc') === 'Y'; }
+      if (hasHg) q.holidayGroup = val('eHg');
       if (hasShift) {
         q.shiftStart = val('eSs'); q.shiftEnd = val('eSe');
         if (!q.shiftStart || !q.shiftEnd) throw new Error('Enter the shift start and end times');
@@ -2197,11 +2204,13 @@ RENDER.holidays = function () {
       { h: 'Date', v: function (h) { return h.date; }, html: function (h) { return dd(h.date); } },
       { h: 'Day', v: function (h) { return dayOf(h.date); } },
       { h: 'Holiday', v: function (h) { return h.name; } },
+      { h: 'Type', v: function (h) { return h.type || 'Normal'; }, html: function (h) { return h.type === 'Optional' ? '<span class="tag info">Optional</span>' : 'Normal (everyone)'; } },
+      { h: 'For', v: function (h) { return h.for || ''; }, html: function (h) { return h.type === 'Optional' ? esc(holForText(h.for)) : '<span class="mut">All employees</span>'; } },
       { h: '', cls: 'act', html: function (h) { return '<button class="btn red sm" data-del="' + h.date + '">Delete</button><button class="btn sm" data-edit="' + h.date + '">Edit</button>'; } }
     ], list, 'No holidays listed for ' + y) + '<p class="mut sm">' + list.length + ' holiday(s) in ' + y + '.</p>';
   $('hY').onchange = function () { UI.holYear = this.value; RENDER.holidays(); };
   $('hAdd').onclick = function () { editHoliday(null); };
-  $('hCsv').onclick = function () { downloadCsv('Holidays ' + y, [['Date', 'Day', 'Name']].concat(list.map(function (h) { return [dd(h.date), dayOf(h.date), h.name]; }))); };
+  $('hCsv').onclick = function () { downloadCsv('Holidays ' + y, [['Date', 'Day', 'Name', 'Type', 'For']].concat(list.map(function (h) { return [dd(h.date), dayOf(h.date), h.name, h.type || 'Normal', h.type === 'Optional' ? holForText(h.for) : 'All employees']; }))); };
   $('view').onclick = function (ev) {
     var b = ev.target.closest('[data-edit]'); if (b) { editHoliday(list.filter(function (h) { return h.date === b.dataset.edit; })[0]); return; }
     var d = ev.target.closest('[data-del]'); if (d) confirmBox('Delete holiday', 'Delete the holiday on <b>' + dd(d.dataset.del) + '</b>?', 'Delete', function () {
@@ -2209,11 +2218,39 @@ RENDER.holidays = function () {
     });
   };
 };
+/** Who an optional holiday is for, as readable text: groups, departments and employee names. */
+function holForText(v) {
+  var byId = {}; (S.data.employees || []).forEach(function (e) { byId[e.empId.toLowerCase()] = e.name; });
+  return String(v || '').split(',').map(function (x) { x = x.trim(); return byId[x.toLowerCase()] ? byId[x.toLowerCase()] + ' (' + x + ')' : x; }).filter(Boolean).join(', ');
+}
 function editHoliday(h) {
   var isNew = !h; h = h || {};
-  modal(isNew ? 'Add holiday' : 'Edit holiday', '<label>Date</label><input type="date" id="hD" value="' + esc(h.date || '') + '"><label>Name</label><input id="hN" value="' + esc(h.name || '') + '" placeholder="e.g. Pongal">', {
-    save: function () { return api('saveHoliday', { origDate: h.date || '', date: val('hD'), name: val('hN') }).then(function (d) { return d.message; }); }
+  var typed = (S.data.holidays || []).some(function (x) { return x.type !== undefined; });
+  var sel = {}; String(h.for || '').split(',').forEach(function (x) { x = x.trim().toLowerCase(); if (x) sel[x] = 1; });
+  var groups = {}, depts = {};
+  (S.data.employees || []).forEach(function (e) {
+    String(e.holidayGroup || '').split(',').forEach(function (g) { g = g.trim(); if (g) groups[g] = (groups[g] || 0) + (e.active ? 1 : 0); });
+    if (e.dept) depts[e.dept] = (depts[e.dept] || 0) + (e.active ? 1 : 0);
   });
+  var box = function (val, label) { return '<label style="display:flex;gap:6px;align-items:center;margin:2px 0;font-weight:normal"><input type="checkbox" data-for="' + esc(val) + '"' + (sel[val.toLowerCase()] ? ' checked' : '') + '> ' + esc(label) + '</label>'; };
+  var pick = '<div id="hForBox" style="max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:4px">' +
+    (Object.keys(groups).length ? '<div class="mut sm"><b>Holiday groups</b> (set on each employee)</div>' + Object.keys(groups).sort().map(function (g) { return box(g, g + ' (' + groups[g] + ')'); }).join('') : '<div class="mut sm">No holiday groups yet. Set one (e.g. Malayalee) under Employees > Edit > Holiday group.</div>') +
+    '<div class="mut sm" style="margin-top:8px"><b>Departments</b></div>' + Object.keys(depts).sort().map(function (d) { return box(d, d + ' (' + depts[d] + ')'); }).join('') +
+    '<div class="mut sm" style="margin-top:8px"><b>Employees</b></div>' + activeEmps().slice().sort(function (a, b) { return a.name.localeCompare(b.name); }).map(function (e) { return box(e.empId, e.name + ' (' + e.empId + ')'); }).join('') + '</div>';
+  modal(isNew ? 'Add holiday' : 'Edit holiday', '<label>Date</label><input type="date" id="hD" value="' + esc(h.date || '') + '"><label>Name</label><input id="hN" value="' + esc(h.name || '') + '" placeholder="e.g. Onam">' +
+    (typed ? '<label>Type</label><select id="hTy"><option value="Normal">Normal holiday (everyone)</option><option value="Optional"' + (h.type === 'Optional' ? ' selected' : '') + '>Optional holiday (only the employees chosen below)</option></select>' +
+      '<div id="hForW"><label>Holiday for</label>' + pick + '<div class="hint">Everyone else works normally that day.</div></div>' : ''), {
+    save: function () {
+      var q = { origDate: h.date || '', date: val('hD'), name: val('hN') };
+      if (typed) {
+        q.type = val('hTy');
+        q['for'] = q.type === 'Optional' ? [].map.call($('hForBox').querySelectorAll('input:checked'), function (x) { return x.dataset.for; }).join(',') : '';
+        if (q.type === 'Optional' && !q['for']) throw new Error('Choose who gets this optional holiday');
+      }
+      return api('saveHoliday', q).then(function (d) { return d.message; });
+    }
+  });
+  if (typed) { var sh = function () { $('hForW').style.display = val('hTy') === 'Optional' ? '' : 'none'; }; $('hTy').onchange = sh; sh(); }
 }
 
 /* ------------------------------------------------------------ leave types */
