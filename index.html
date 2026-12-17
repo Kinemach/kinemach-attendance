@@ -68,6 +68,7 @@ nav button.on{color:var(--p);font-weight:600}
 .tag.bad{background:var(--badb);color:var(--bad)}.tag.info{background:var(--infob);color:var(--info)}
 .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .tile{background:var(--bg);border-radius:11px;padding:10px 6px;text-align:center}
+.tile[data-f]{cursor:pointer;border:2px solid transparent}.tile.on{border-color:var(--p);background:#fff}
 .tile b{display:block;font-size:20px}.tile span{font-size:11px;color:var(--mut)}
 .list>div{padding:11px 0;border-top:1px solid var(--line)}
 .list>div:first-child{border-top:0;padding-top:2px}
@@ -187,7 +188,10 @@ function transport(body) {
   if (N) return nativeCall(function (id) { N.post(id, BACKEND_URL, body); });
   return fetch(BACKEND_URL, { method: 'POST', body: body }).then(function (r) { return r.text(); });
 }
+var READ_ACTIONS = /^(login|home|history|leaves|holidays|adminToday|approvals|adminLeaves|adminData|mySlips|payslip|adminBalances|adminReport)$/;
 function api(action, data, quiet) {
+  // Any change (check-in, leave, approval, ...) drops the saved screen copies so no old copy is shown after it.
+  if (!READ_ACTIONS.test(action)) memClear();
   var req = { action: action, token: S.token };
   for (var k in (data || {})) req[k] = data[k];
   if (!quiet) busy(true);
@@ -204,6 +208,44 @@ function api(action, data, quiet) {
   });
 }
 function fail(e) { toast(e.message || String(e), true); }
+
+/* Show the last copy of a screen at once, then refresh it quietly in the background.
+   Copies are kept on the phone (per employee, for today only), so even a fresh start of the app
+   shows the screen at once instead of waiting for Google.
+   Returns a then-able whose success callback may run twice (cached copy, then fresh data). */
+var MEM = {}, GEN = 0;
+function memKey(action, data) { return 'swr1|' + (S.user ? S.user.empId : '') + '|' + localDay() + '|' + action + '|' + JSON.stringify(data || {}); }
+function localDay() { var d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+function memGet(key) {
+  if (MEM[key]) return MEM[key];
+  try { var h = JSON.parse(getPref(key) || 'null'); if (h) MEM[key] = h; return h; } catch (e) { return null; }
+}
+function memPut(key, d) {
+  MEM[key] = d;
+  var list = (getPref('swrKeys') || '').split('\n').filter(function (k) { return k && k !== key; });
+  if (list.indexOf(key) < 0) list.push(key);
+  // Keep the newest 40 screens; drop older copies (and any from earlier days).
+  var today = '|' + localDay() + '|';
+  while (list.length > 40 || (list.length && list[0].indexOf(today) < 0)) { setPref(list.shift(), ''); }
+  setPref(key, JSON.stringify(d)); setPref('swrKeys', list.join('\n'));
+}
+function memClear() {
+  (getPref('swrKeys') || '').split('\n').forEach(function (k) { if (k) setPref(k, ''); });
+  setPref('swrKeys', ''); MEM = {}; GEN++;
+}
+function swr(action, data) {
+  return { then: function (ok, bad) {
+    var key = memKey(action, data), hit = memGet(key), hitJs = '', gen = GEN;
+    if (hit) { hitJs = JSON.stringify(hit); ok(hit); }
+    return api(action, data, !!hit).then(function (d) {
+      var js = JSON.stringify(d);
+      if (gen === GEN) memPut(key, d);
+      if (d && d.date) MEM[memKey(action, { date: d.date })] = d;
+      if (d && d.month) MEM[memKey(action, { month: d.month })] = d;
+      if (js !== hitJs) ok(d);
+    }, function (e) { if (!hit && bad) bad(e); else if (e.code !== 'AUTH') toast('Could not refresh: ' + (e.message || e), true); });
+  } };
+}
 
 function getLocation() {
   if (N) return nativeCall(function (id) { N.getLocation(id); }).then(function (p) { return JSON.parse(p); });
@@ -241,7 +283,7 @@ function showApp() {
   $('hUser').textContent = S.user.name + ' · ' + S.user.empId;
   drawNav(); go(homeTab());
 }
-function logout() { M.data = null; lastReport = null; S.token = ''; S.user = null; setPref('session', ''); closeModal(); showLogin(); }
+function logout() { memClear(); setPref('homeCache', ''); M.data = null; lastReport = null; S.token = ''; S.user = null; setPref('session', ''); closeModal(); showLogin(); }
 $('lgBtn').onclick = function () {
   var id = $('lgId').value.trim(), pin = $('lgPin').value.trim();
   if (!id || !pin) return toast('Enter employee ID and PIN', true);
@@ -317,7 +359,7 @@ function syncUser(u) {
   for (var k in u) S.user[k] = u[k];
   if (S.user.role + '|' + !!S.user.canApprove !== before) { setPref('session', JSON.stringify({ token: S.token, user: S.user, company: S.company })); drawNav(); if (!$('nav').querySelector('[data-tab="' + S.tab + '"]')) go(homeTab()); else Array.prototype.forEach.call($('nav').children, function (b) { b.className = b.getAttribute('data-tab') === S.tab ? 'on' : ''; }); }
 }
-function loadHome() { api('home').then(function (d) { S.home = d; syncUser(d.user); S.company = d.company; $('hCompany').textContent = d.company; if (S.tab === 'home') drawHome(); }, fail); }
+function loadHome() { swr('home').then(function (d) { S.home = d; syncUser(d.user); S.company = d.company; $('hCompany').textContent = d.company; if (S.tab === 'home') drawHome(); }, fail); }
 function drawHome() {
   var h = S.home, r = h.record, html = '';
   html += '<div class="card"><div class="row"><div class="grow"><div class="mut sm">' + esc(h.day) + '</div><div class="big">' + niceDate(h.date) + '</div></div>' +
@@ -329,7 +371,13 @@ function drawHome() {
     html += '<div class="note">You did not check out of your shift that started ' + shortDate(h.openRecord.date) + ' at ' + esc(h.openRecord.inTime) +
       ' (' + esc(h.openRecord.place) + ').<br><button class="btn small out" id="coOld" style="margin-top:8px">Check out of that shift</button></div>';
   }
-  if (!r) {
+  if (!r && h.doneRecord) {
+    var d = h.doneRecord;
+    html += '<div class="row"><div class="grow"><b>' + esc(d.place) + '</b><div class="mut sm">' + esc(d.mode) + (d.remarks ? ' · ' + esc(d.remarks) : '') + '</div></div>' + tagFor(d.status) + '</div>' +
+      '<div class="times"><div><b>' + esc(d.inTime) + '</b><span>Check in</span></div><div><b>' + esc(d.outTime) + '</b><span>Check out</span></div><div><b>' + (d.hours ? esc(d.hours) + ' h' : '—') + '</b><span>Worked</span></div></div>' +
+      '<div class="mut sm" style="margin-top:10px;text-align:center">Attendance complete for today</div>' +
+      '<button class="btn ghost" id="ciAgain" style="margin-top:10px">Checked out by mistake? Check In again</button>';
+  } else if (!r) {
     var types = { Office: 0, Site: 0 };
     h.locations.forEach(function (l) { types[l.type]++; });
     html += '<div class="seg"><button data-m="Office" class="' + (S.mode === 'Office' ? 'on' : '') + '">Office</button><button data-m="Site" class="' + (S.mode === 'Site' ? 'on' : '') + '">Site / Field</button></div>';
@@ -346,6 +394,7 @@ function drawHome() {
   } else {
     html += '<div class="row"><div class="grow"><b>' + esc(r.place) + '</b><div class="mut sm">' + esc(r.mode) + (r.remarks ? ' · ' + esc(r.remarks) : '') + '</div></div>' + tagFor(r.status) + '</div>' +
       '<div class="times"><div><b>' + esc(r.inTime) + '</b><span>Check in</span></div><div><b>' + (r.outTime ? esc(r.outTime) : '—') + '</b><span>Check out</span></div><div><b>' + (r.hours ? esc(r.hours) + ' h' : '—') + '</b><span>Worked</span></div></div>';
+    if (r.lastOut) html += '<div class="mut sm" style="margin-top:6px;text-align:center">Checked in again after check-out at ' + esc(r.lastOut) + '</div>';
     if (!r.outTime) html += '<button class="btn out" id="coBtn">Check Out</button>';
     else html += '<div class="mut sm" style="margin-top:10px;text-align:center">Attendance complete for today</div>';
   }
@@ -372,12 +421,25 @@ function drawHome() {
     if (data.place === '__other' && !data.otherPlace) return toast('Enter the site name', true);
     mark('checkIn', data);
   };
+  if ($('ciAgain')) $('ciAgain').onclick = function () { mark('checkIn', { mode: h.doneRecord.mode, again: true }); };
   if ($('coBtn')) $('coBtn').onclick = function () { mark('checkOut', {}); };
   if ($('coOld')) $('coOld').onclick = function () { mark('checkOut', {}); };
   if ($('pendCard')) $('pendCard').onclick = function () { S.adminTab = 'approvals'; go('admin'); };
   if ($('apprCard')) $('apprCard').onclick = function () { go('approve'); };
 }
 function mark(action, data) {
+  // Block attendance while any fake GPS app is installed on the phone.
+  if (N && N.getMockApps) {
+    var apps = [];
+    try { apps = JSON.parse(N.getMockApps() || '[]'); } catch (e) { apps = []; }
+    data.mockApps = apps; data.appCheck = 1;
+    if (apps.length) {
+      openModal('<h2>Fake GPS app found</h2><p>Attendance cannot be marked while an app that can fake your location is installed. Uninstall these apps, then try again:</p><div class="list">' +
+        apps.map(function (a) { return '<div class="row"><b>' + esc(a) + '</b></div>'; }).join('') + '</div><button class="btn" id="mkOk">OK</button>');
+      $('mkOk').onclick = closeModal;
+      return;
+    }
+  }
   busy(true, 'Getting your location…');
   getLocation().then(function (loc) {
     data.lat = loc.lat; data.lng = loc.lng; data.acc = loc.acc; data.mock = !!loc.mock;
@@ -395,7 +457,7 @@ function balanceHtml(list) {
 
 /* ---------- history ---------- */
 function loadHistory(month) {
-  api('history', { month: month || '' }).then(function (d) {
+  swr('history', { month: month || '' }).then(function (d) {
     if (S.tab !== 'history') return;
     $('main').innerHTML = '<div class="card"><label style="margin-top:0">Month</label><input type="month" id="hMonth" value="' + d.month + '" max="' + d.today.slice(0, 7) + '"></div>' + monthHtml(d);
     $('hMonth').onchange = function () { if (this.value) loadHistory(this.value); };
@@ -668,7 +730,7 @@ function savePdf(name, bytes) {
 
 /* ---------- leave ---------- */
 function loadLeave() {
-  api('leaves').then(function (d) {
+  swr('leaves').then(function (d) {
     if (S.tab !== 'leave') return;
     var html = '<div class="card"><h3>Balance ' + d.year + '</h3>' + balanceHtml(d.balance) + '<button class="btn" id="applyBtn">Apply for leave</button></div>';
     html += '<div class="card"><h3>My requests</h3>' + (d.requests.length ? '<div class="list">' + d.requests.map(function (r) {
@@ -701,7 +763,7 @@ function applyForm(balance) {
 
 /* ---------- holidays ---------- */
 function loadHolidays() {
-  api('holidays', {}).then(function (d) {
+  swr('holidays', {}).then(function (d) {
     if (S.tab !== 'holidays') return;
     $('main').innerHTML = '<div class="card"><h3>Holidays ' + d.year + '</h3>' + (d.holidays.length ? '<div class="list">' + d.holidays.map(function (x) {
       var past = x.date < d.today;
@@ -721,27 +783,41 @@ function loadAdmin() {
   ({ today: adminToday, approvals: adminApprovals, report: adminReport, manage: adminManage })[S.adminTab]();
 }
 function adminToday(date) {
-  api('adminToday', { date: date || '' }).then(function (d) {
+  swr('adminToday', { date: date || '' }).then(function (d) {
     var body = $('adminBody'); if (!body) return;
     var c = d.counts;
-    var tiles = [[c.present, 'Present'], [c.notMarked, d.date === d.today ? 'Not marked' : 'Absent'], [c.leave, 'On leave'], [c.late, 'Late'], [c.onSite, 'On site'], [c.checkedOut, 'Checked out']];
-    var filters = ['All', 'Present', 'Not marked', 'Leave'];
+    // Tiles: [count, label, filter]. Tapping a tile shows only those employees; tapping it again shows all.
+    var tiles = [[c.present, 'Present', 'Present'], [c.notMarked, d.date === d.today ? 'Not marked' : 'Absent', 'Not marked'], [c.leave, 'On leave', 'Leave'], [c.late, 'Late', 'Late'], [c.onSite, 'On site', 'On site'], [c.checkedOut, 'Checked out', 'Checked out']];
+    var filters = ['All', 'Present', 'Not marked', 'Leave', 'Late', 'On site', 'Checked out'];
     if (filters.indexOf(S.filter) < 0) S.filter = 'All';
+    var present = function (r) { return r.state === 'In' || r.state === 'Checked out'; };
     var rows = d.rows.filter(function (r) {
-      if (S.filter === 'Present') return r.state === 'In' || r.state === 'Checked out';
+      if (S.filter === 'Present') return present(r);
       if (S.filter === 'Not marked') return r.state === 'Not marked' || r.state === 'Absent';
       if (S.filter === 'Leave') return r.state === 'Leave';
+      if (S.filter === 'Late') return present(r) && r.status === 'Late';
+      if (S.filter === 'On site') return present(r) && r.mode === 'Site';
+      if (S.filter === 'Checked out') return r.state === 'Checked out';
       return true;
     });
     body.innerHTML = '<div class="card"><div class="row"><div class="grow"><input type="date" id="aDate" value="' + d.date + '" max="' + d.today + '"></div><span class="tag ' + (d.dayType === 'Working day' ? '' : 'info') + '">' + esc(d.dayType) + '</span></div>' +
-      '<div class="tiles" style="margin-top:12px">' + tiles.map(function (t) { return '<div class="tile"><b>' + t[0] + '</b><span>' + t[1] + '</span></div>'; }).join('') + '</div></div>' +
-      '<div class="card"><h3>Employees (' + c.total + ')</h3><div class="chips">' + filters.map(function (f) { return '<button class="' + (f === S.filter ? 'on' : '') + '">' + f + '</button>'; }).join('') + '</div>' +
+      '<div class="tiles" style="margin-top:12px">' + tiles.map(function (t) { return '<div class="tile' + (S.filter === t[2] ? ' on' : '') + '" data-f="' + t[2] + '"><b>' + t[0] + '</b><span>' + t[1] + '</span></div>'; }).join('') + '</div></div>' +
+      '<div class="card" id="aList"><h3>Employees (' + (S.filter === 'All' ? c.total : rows.length + ' of ' + c.total) + ')</h3><div class="chips">' + filters.map(function (f) { return '<button class="' + (f === S.filter ? 'on' : '') + '">' + f + '</button>'; }).join('') + '</div>' +
       (rows.length ? '<div class="list">' + rows.map(function (r) {
         var sub = r.inTime ? esc(r.inTime) + (r.outTime ? ' – ' + esc(r.outTime) : '') + ' · ' + esc(r.place) + (r.status !== 'Present' ? ' · ' + esc(r.status) : '') : (r.state === 'Leave' ? esc(r.status) : esc(r.dept));
         return '<div class="row" data-emp="' + esc(r.empId) + '"><div class="grow"><b>' + esc(r.name) + '</b> <span class="mut sm">' + esc(r.empId) + '</span><div class="mut sm">' + sub + '</div></div>' + tagFor(r.state) + '</div>';
       }).join('') + '</div>' : '<div class="empty">No employees in this list</div>') + '</div>';
     $('aDate').onchange = function () { if (this.value) adminToday(this.value); };
     Array.prototype.forEach.call(body.querySelectorAll('.chips button'), function (b) { b.onclick = function () { S.filter = b.textContent; adminToday(d.date); }; });
+    Array.prototype.forEach.call(body.querySelectorAll('.tile[data-f]'), function (t) {
+      t.onclick = function () {
+        var f = t.getAttribute('data-f');
+        S.filter = S.filter === f ? 'All' : f;
+        S.scrollToList = true;
+        adminToday(d.date);
+      };
+    });
+    if (S.scrollToList) { S.scrollToList = false; if ($('aList')) $('aList').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
     Array.prototype.forEach.call(body.querySelectorAll('[data-emp]'), function (el) {
       el.onclick = function () {
         api('history', { empId: el.getAttribute('data-emp'), month: d.date.slice(0, 7) }).then(function (h) {
@@ -767,7 +843,7 @@ function leaveItem(r, act) {
     (act ? '<div class="row" style="margin-top:8px"><button class="btn small" data-dec="Approved" data-id="' + esc(r.id) + '">Approve</button><button class="btn small red" data-dec="Rejected" data-id="' + esc(r.id) + '">Reject</button></div>' : '') + '</div>';
 }
 function loadApprovals() {
-  api('approvals').then(function (d) {
+  swr('approvals').then(function (d) {
     if (S.tab !== 'approve') return;
     var all = d.scope === 'all', mine = d.pending.filter(function (r) { return r.forMe; });
     var list = all && AP.show === 'mine' ? mine : d.pending;
@@ -791,7 +867,7 @@ function decideConfirm(id, decision, list, after) {
   $('decOk').onclick = function () { api('decideLeave', { id: id, decision: decision }).then(function (x) { closeModal(); toast(x.message); after(); }, fail); };
 }
 function adminApprovals() {
-  api('adminLeaves').then(function (d) {
+  swr('adminLeaves').then(function (d) {
     var body = $('adminBody'); if (!body) return;
     var item = function (r, act) {
       return leaveItem(r, act);

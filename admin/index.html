@@ -258,6 +258,27 @@ var store = {
   get: function (k) { try { return localStorage.getItem('kadm_' + k) || ''; } catch (e) { return ''; } },
   set: function (k, v) { try { if (v) localStorage.setItem('kadm_' + k, v); else localStorage.removeItem('kadm_' + k); } catch (e) {} }
 };
+/* Admin settings shared through the Google Sheet (tab AdminPrefs), so every admin PC and the web
+   admin see the same: register rules, penalty days per month, rating settings and office scores.
+   Older backends have no prefs; then they stay in this browser as before. */
+var SHARED_PREF = /^(rules|rateCfg|rateB|pen_\d{4}-\d{2})$/;
+function pref(k) { var p = S.data && S.data.prefs; return p ? (p[k] || '') : store.get(k); }
+function setPref(k, v) {
+  v = v || '';
+  var p = S.data && S.data.prefs;
+  if (!p) { store.set(k, v); return Promise.resolve(); }
+  return api('savePref', { key: k, value: v }).then(function () { if (v) p[k] = v; else delete p[k]; store.set(k, v); });
+}
+/** Settings typed on this PC before they were shared: send each one to the sheet once, unless the sheet already has it. */
+function migratePrefs() {
+  var p = S.data && S.data.prefs; if (!p) return;
+  var keys = [];
+  try { for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k.indexOf('kadm_') === 0 && SHARED_PREF.test(k.slice(5))) keys.push(k.slice(5)); } } catch (e) { return; }
+  keys = keys.filter(function (k) { return !p[k] && store.get(k); });
+  if (!keys.length) return;
+  keys.reduce(function (chain, k) { return chain.then(function () { return setPref(k, store.get(k)); }); }, Promise.resolve())
+    .then(function () { toast('Settings saved on this PC (rules, penalties, rating) are now shared with all admins.'); }, function () {});
+}
 function esc(s) { return String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function pad(n) { return (n < 10 ? '0' : '') + n; }
 /** yyyy-mm-dd -> DD-MM-YY */
@@ -276,10 +297,10 @@ function toast(msg, bad) {
 }
 
 /* ------------------------------------------------------------ backend */
-function api(action, data) {
+function apiNet(action, data, quiet) {
   if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(S.url)) return Promise.reject(new Error('Set the web app URL under "Connection settings" on the sign-in screen.'));
   var body = JSON.stringify(Object.assign({ action: action, token: S.token }, data || {}));
-  busy(true);
+  if (!quiet) busy(true);
   return fetch(S.url, { method: 'POST', body: body, redirect: 'follow' })
     .then(function (r) { return r.text(); })
     .then(function (txt) {
@@ -294,11 +315,91 @@ function api(action, data) {
       }
       return j.data;
     }, function () { throw new Error('Could not reach Google. Check the internet connection and the web app URL.'); })
-    .then(function (d) { busy(false); return d; }, function (e) {
-      busy(false);
+    .then(function (d) { if (!quiet) busy(false); return d; }, function (e) {
+      if (!quiet) busy(false);
       if (e.code === 'AUTH' && action !== 'login') { signOut(); toast('Your session ended. Please sign in again.', true); }
       throw e;
     });
+}
+
+/* ------------------------------------------------------------ speed: read cache
+   Google answers every call in 2 s or more. Screens that were opened before are shown at once
+   from a saved copy, then refreshed quietly in the background (the screen redraws only if
+   something changed). A copy younger than 20 s is used without asking Google again.
+   Any change (save, delete, approve, ...) clears every saved copy, so nothing old is shown after it. */
+var READS = /^(adminData|adminLeaves|adminToday|adminMonth|adminRecords|adminBalances|approvals|holidays|history|salaryData)$/;
+var NEUTRAL = /^(login|bioStatus|renewToken)$/;
+var RC = { mem: {}, inflight: {}, fresh: 20000, timer: null };
+function rcPrefix() { return 'kmc1|' + (S.user ? S.user.empId : '') + '|'; }
+function rcKey(action, data) { return rcPrefix() + action + '|' + JSON.stringify(data || {}); }
+function rcGet(k) {
+  var h = RC.mem[k];
+  if (!h) { try { h = JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { h = null; } if (h) RC.mem[k] = h; }
+  // Never show a copy from an earlier day: dates like "today" would be wrong.
+  if (h && new Date(h.t).toDateString() !== new Date().toDateString()) { delete RC.mem[k]; try { localStorage.removeItem(k); } catch (e) { } return null; }
+  return h;
+}
+function rcPut(k, js) {
+  var h = { t: Date.now(), js: js }; RC.mem[k] = h;
+  if (js.length > 600000) return;
+  var v = JSON.stringify(h);
+  try { localStorage.setItem(k, v); } catch (e) { rcClear(true); try { localStorage.setItem(k, v); } catch (e2) { } }
+}
+/** Drops every saved copy (all = also other users' copies on this PC). */
+function rcClear(all) {
+  RC.mem = {};
+  try {
+    for (var i = localStorage.length - 1; i >= 0; i--) { var k = localStorage.key(i); if (k && k.indexOf(all ? 'kmc1|' : rcPrefix()) === 0) localStorage.removeItem(k); }
+  } catch (e) { }
+}
+function rcFetch(action, data, k, quiet) {
+  if (RC.inflight[k]) return RC.inflight[k];
+  var p = apiNet(action, data, quiet).then(function (d) { delete RC.inflight[k]; rcPut(k, JSON.stringify(d)); return d; }, function (e) { delete RC.inflight[k]; throw e; });
+  RC.inflight[k] = p; return p;
+}
+function api(action, data) {
+  if (!S.user || NEUTRAL.test(action)) return apiNet(action, data);
+  if (!READS.test(action)) {
+    rcClear();
+    return apiNet(action, data).then(function (d) { rcClear(); return d; }, function (e) { rcClear(); throw e; });
+  }
+  var k = rcKey(action, data), h = rcGet(k);
+  if (!h) return rcFetch(action, data, k);
+  var copy = JSON.parse(h.js);
+  if (Date.now() - h.t > RC.fresh) {
+    var view = S.view, was = h.js;
+    rcFetch(action, data, k, false).then(function (d) {
+      if (JSON.stringify(d) !== was) rcChanged(action, view);
+    }, function () { });
+  }
+  return Promise.resolve(copy);
+}
+/** Newer data came in for a screen that was drawn from a saved copy: redraw it (keeping the scroll place). */
+function rcChanged(action, view) {
+  var base = action === 'adminData' || action === 'adminLeaves' || action === 'approvals';
+  if (S.view !== view) { if (base && S.user) loadData().catch(function () { }); return; }
+  clearTimeout(RC.timer);
+  RC.timer = setTimeout(function redraw() {
+    if (!S.user || S.view !== view) return;
+    var a = document.activeElement;
+    var typing = a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && a.id !== 'lgPin';
+    if (!$('modal').classList.contains('hide') || typing) { RC.timer = setTimeout(redraw, 2000); return; }
+    var v = $('view'), se = document.scrollingElement || document.documentElement;
+    var y1 = v.scrollTop, y2 = se.scrollTop;
+    (base ? loadData() : Promise.resolve()).then(function () { if (S.view === view) return RENDER[view](); })
+      .then(function () { v.scrollTop = y1; se.scrollTop = y2; }).catch(function () { });
+  }, 300);
+}
+/** After sign-in, fetch the busiest screens in the background so the first click on them is quick. */
+function warmUp() {
+  if (limited()) return;
+  var t = today();
+  setTimeout(function () {
+    [['adminToday', { date: t }], ['adminLeaves', { all: true }], ['adminMonth', { month: t.slice(0, 7) }]].forEach(function (x) {
+      var k = rcKey(x[0], x[1]), h = rcGet(k);
+      if (!h || Date.now() - h.t > RC.fresh) rcFetch(x[0], x[1], k, true).catch(function () { });
+    });
+  }, 1500);
 }
 function isOld(e) { return !!(e && e.old); }
 var OLD_FIX = 'Paste the new Code.gs into Apps Script, Save, then Deploy > Manage deployments > Edit (pencil) > Version: New version > Deploy. Check that the URL under Connection settings is that deployment\'s URL.';
@@ -532,6 +633,7 @@ $('lgForm').onsubmit = function (ev) {
   }).catch(function (e) { $('lgErr').textContent = e.message; }).then(function () { $('lgBtn').disabled = false; });
 };
 function signOut() {
+  rcClear();
   S.token = ''; S.user = null; S.data = null;
   store.set('token', ''); store.set('user', '');
   closeModal(); showLogin();
@@ -577,7 +679,7 @@ function startApp() {
   $('openSheet').classList.toggle('hide', limited());
   syncBtn(); if (agentOn() && !limited()) agentStatus().then(function (st) { if (st && st.busy) watchSync(); });
   if (limited()) { var vs = views(); if (!vs.some(function (g) { return g[1].some(function (x) { return x[0] === S.view; }); })) S.view = vs.length ? vs[0][1][0][0] : 'approvals'; } else if (S.view === 'approvals' && S.user.role !== 'director') S.view = 'leaves';
-  loadData().then(function () { go(S.view); }).catch(function (e) { $('view').innerHTML = '<div class="note">' + esc(e.message) + '</div>'; });
+  loadData().then(function () { go(S.view); warmUp(); }).catch(function (e) { $('view').innerHTML = '<div class="note">' + esc(e.message) + '</div>'; });
 }
 /** Older scripts have no adminData: build what we can from adminToday and holidays. */
 function oldData() {
@@ -598,7 +700,7 @@ function loadData() {
   var data = api('adminData').catch(function (e) { if (isOld(e)) return oldData(); throw e; });
   return Promise.all([data, api('adminLeaves').catch(function () { return null; })]).then(function (r) {
     S.data = r[0]; S.sheetUrl = r[0].sheetUrl || S.sheetUrl;
-    S.pending = r[1] ? r[1].pending.length : 0; drawNav();
+    S.pending = r[1] ? r[1].pending.length : 0; drawNav(); migratePrefs();
     return S.data;
   });
 }
@@ -643,7 +745,7 @@ var UI = { salMonth: '', rateFrom: '', rateTo: '', rateGroup: '', rateView: '', 
    Sync now, machine status and the machine list come from it; the cards below them come
    from the Google sheet (bioStatus). On the web admin (no agent.js) only the sheet part shows. */
 var AG = { st: null, err: '', timer: null, wasBusy: false, showSignin: false };
-function agentOn() { return !!(window.KM_AGENT && window.KM_AGENT.key); }
+function agentOn() { return false; }  // since 2026-12-17 the NAS syncs; PCs no longer run the sync service
 function agent(action, data) {
   if (!agentOn()) return Promise.reject(new Error('Sync now and machine settings are only in the admin app installed on a PC (Kinemach-Attendance-PC-Setup.exe).'));
   var body = JSON.stringify(Object.assign({ action: action, key: window.KM_AGENT.key }, data || {}));
@@ -821,42 +923,72 @@ function agoText(stamp) {
   return { text: text, mins: mins };
 }
 function ddt(stamp) { var p = String(stamp || '').split(' '); return p[0] ? dd(p[0]) + (p[1] ? ' ' + p[1].slice(0, 5) : '') : ''; }
+function minsSince(stamp, now) {
+  var f = function (x) { var m = String(x || '').match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})/); return m ? new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : NaN; };
+  var t = f(stamp), n = now ? f(now) : Date.now();
+  return isNaN(t) || isNaN(n) ? Infinity : Math.round((n - t) / 60000);
+}
+function minsText(mins) {
+  return mins === Infinity ? 'never' : mins < 1 ? 'just now' : mins < 60 ? mins + ' min ago' : mins < 1440 ? Math.round(mins / 60) + ' h ago' : Math.round(mins / 1440) + ' days ago';
+}
+/* The Synology NAS reads the biometric machines every 5 minutes (since 2026-12-17) and reports
+   each run, with every machine's connection status, to the sheet (bioReport). This page shows it. */
 RENDER.biometric = function () {
-  var sheet = api('bioStatus').catch(function (e) {
+  clearTimeout(UI.bioTimer);
+  UI.bioTimer = setTimeout(function () { if (S.view === 'biometric' && $('modal').classList.contains('hide')) RENDER.biometric(); }, 60000);
+  return api('bioStatus').catch(function (e) {
     if (/Unknown action/.test(e.message)) e = new Error('Update the Google script (Code.gs) to see the biometric sync status.');
     return { error: e.message };
-  });
-  return Promise.all([sheet, agentOn() ? agentStatus() : null]).then(function (res) {
-    var r = res[0];
-    var sheetHtml;
-    if (r.error) sheetHtml = '<div class="note">' + esc(r.error) + '</div>';
-    else {
-      var pcs = r.pcs || [], newest = pcs.length ? agoText(pcs[0].time) : { text: '', mins: Infinity };
-      var health = !pcs.length ? '<span class="tag bad">No PC has synced yet</span>'
-        : newest.mins <= 15 && pcs[0].ok ? '<span class="tag ok">Working</span>'
-        : newest.mins <= 15 ? '<span class="tag bad">Last sync failed</span>'
-        : '<span class="tag warn">No sync for ' + esc(newest.text.replace(' ago', '')) + '</span>';
-      var rows = pcs.map(function (p) {
-        var a = agoText(p.time);
-        return '<tr><td><b>' + esc(p.pc) + '</b></td><td>' + esc(ddt(p.time)) + ' <span class="muted">(' + esc(a.text) + ')</span></td>' +
-          '<td>' + (p.ok ? '<span class="tag ok">OK</span>' : '<span class="tag bad">Error</span>') + '</td>' +
-          '<td>' + esc(p.message) + '</td><td class="r">' + esc(p.ok ? p.added : '') + '</td><td class="r">' + esc(p.machinePunches || '') + '</td>' +
-          '<td>' + esc(p.machineClock ? ddt(p.machineClock.slice(0, 19)) : '') + '</td><td class="muted">' + esc(p.version || '') + '</td></tr>';
+  }).then(function (r) {
+    if (r.error) { $('view').innerHTML = '<div class="note">' + esc(r.error) + '</div>'; return; }
+    var now = r.now || '', pcs = r.pcs || [];
+    var nas = pcs.filter(function (p) { return p.kind === 'nas'; })[0] || pcs.filter(function (p) { return p.pc === 'DATASERVER'; })[0];
+    var others = pcs.filter(function (p) { return p !== nas; });
+    var html = '';
+    // NAS connection
+    if (!nas) {
+      html += '<div class="card"><h3>NAS sync <span class="tag bad">Not reporting</span></h3><div class="hint">The NAS has not reported a sync yet. Check that the NAS is on and the task “Kinemach biometric sync” is enabled in DSM > Control Panel > Task Scheduler.</div></div>';
+    } else {
+      var nm = minsSince(nas.time, now);
+      var tag = nm > 12 ? '<span class="tag bad">Offline</span>' : nas.ok ? '<span class="tag ok">Online</span>' : '<span class="tag warn">Online, last sync had a problem</span>';
+      html += '<div class="card"><h3>NAS sync ' + tag + '</h3><div class="two">' +
+        '<div><label>NAS</label><div><b>' + esc(nas.pc) + '</b></div></div>' +
+        '<div><label>Last sync</label><div><b>' + esc(ddt(nas.time)) + '</b> <span class="muted">(' + esc(minsText(nm)) + ')</span></div></div>' +
+        '<div><label>Result</label><div>' + esc(nas.message || '') + '</div></div>' +
+        '<div><label>Punches added in last sync</label><div><b>' + esc(nas.ok ? nas.added : 0) + '</b></div></div>' +
+        '</div><div class="hint">' + (nm > 12
+          ? 'The NAS has not reported for ' + esc(minsText(nm).replace(' ago', '')) + '. It may be switched off, restarting, or without internet. Punches stay safe in the machine and are sent when it is back.'
+          : 'The NAS reads every machine every 5 minutes, day and night. No PC needs to be on. This page refreshes every minute.') + '</div></div>';
+      // Machines as the NAS sees them
+      var devs = nas.devices || [];
+      var drows = devs.map(function (d) {
+        var cm = minsSince(d.checked, now), okNow = d.ok && cm <= 12;
+        var st = okNow ? '<span class="tag ok">Connected</span>' : d.ok ? '<span class="tag warn">Not checked for ' + esc(minsText(cm).replace(' ago', '')) + '</span>' : '<span class="tag bad">Not reached</span>';
+        return '<tr><td><b>' + esc(d.name) + '</b>' + (d.model ? '<div class="muted">' + esc(d.model) + (d.serial ? ' · ' + esc(d.serial) : '') + '</div>' : '') + '</td>' +
+          '<td>' + esc(d.ip + ':' + d.port) + '</td><td>' + st + (d.error && !d.ok ? '<div class="muted">' + esc(d.error) + '</div>' : '') + '</td>' +
+          '<td>' + esc(ddt(d.checked)) + '</td><td>' + esc(ddt(d.lastOk)) + '</td><td>' + esc(ddt(d.clock)) + '</td>' +
+          '<td class="r">' + esc(d.records || '') + '</td><td class="r">' + esc(d.users || '') + '</td><td>' + esc(ddt(d.newest)) + '</td></tr>';
       }).join('');
-      sheetHtml =
-        '<div class="card"><h3>Attendance sheet ' + health + '</h3><div class="two">' +
-        '<div><label>Newest punch in the sheet</label><div><b>' + esc(ddt(r.lastPunch) || 'None yet') + '</b></div></div>' +
-        '<div><label>Punches stored in BioLog</label><div><b>' + esc(r.punchesStored) + '</b></div></div>' +
-        '<div><label>Machine history imported</label><div><b>' + (r.importDone ? 'Yes' : 'Not yet (the next sync imports it)') + '</b></div></div>' +
-        '<div><label>Machine IDs not in Employees (today)</label><div><b>' + esc((r.unknownToday || []).join(', ') || 'None') + '</b></div></div>' +
-        '</div><div class="hint">Every PC with this admin app installed reads its machines every 5 minutes while it is on. Punches are never added twice.</div></div>' +
-        '<div class="card"><h3>PCs running the sync</h3>' + (pcs.length ?
-          '<div class="tw"><table class="t"><thead><tr><th>PC</th><th>Last run</th><th>Result</th><th>Details</th><th class="r">Added</th><th class="r">In machine</th><th>Machine clock</th><th>Version</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-          : '<div class="empty">No PC has reported yet. Add a machine above and turn on the sync.</div>') + '</div>';
+      html += '<div class="card"><h3>Biometric machines (connection from the NAS)</h3>' + (devs.length
+        ? '<div class="tw"><table class="t"><thead><tr><th>Machine</th><th>IP address</th><th>Status</th><th>Last checked</th><th>Last connected</th><th>Machine clock</th><th class="r">Punches in machine</th><th class="r">Users</th><th>Newest punch</th></tr></thead><tbody>' + drows + '</tbody></table></div>'
+        : '<div class="empty">Machine details appear after the next NAS sync (within 5 minutes).</div>') +
+        '<div class="hint">Machines are set in the NAS file KINEMACH › kinemach-sync › config.json.</div></div>';
     }
-    $('view').innerHTML = (agentOn() ? '<div id="bioPc"></div>' : '<div class="note">Sync now, machine connection status and adding machines are in the admin app installed on a PC.</div>') + sheetHtml;
-    drawPc();
-    if (AG.st && AG.st.busy && !AG.wasBusy) watchSync();
+    // Sheet
+    html += '<div class="card"><h3>Attendance sheet</h3><div class="two">' +
+      '<div><label>Newest punch in the sheet</label><div><b>' + esc(ddt(r.lastPunch) || 'None yet') + '</b></div></div>' +
+      '<div><label>Punches stored in BioLog</label><div><b>' + esc(r.punchesStored) + '</b></div></div>' +
+      '<div><label>Machine history imported</label><div><b>' + (r.importDone ? 'Yes' : 'Not yet (the next sync imports it)') + '</b></div></div>' +
+      '<div><label>Machine IDs not in Employees (today)</label><div><b>' + esc((r.unknownToday || []).join(', ') || 'None') + '</b></div></div>' +
+      '</div><div class="hint">Punches are never added twice.</div></div>';
+    if (others.length) {
+      html += '<div class="card"><h3>Earlier PC syncs</h3><div class="tw"><table class="t"><thead><tr><th>PC</th><th>Last run</th><th>Result</th><th>Details</th><th>Version</th></tr></thead><tbody>' +
+        others.map(function (p) {
+          return '<tr><td><b>' + esc(p.pc) + '</b></td><td>' + esc(ddt(p.time)) + ' <span class="muted">(' + esc(minsText(minsSince(p.time, now))) + ')</span></td>' +
+            '<td>' + (p.ok ? '<span class="tag ok">OK</span>' : '<span class="tag bad">Error</span>') + '</td><td>' + esc(p.message) + '</td><td class="muted">' + esc(p.version || '') + '</td></tr>';
+        }).join('') + '</tbody></table></div><div class="hint">PCs no longer read the machine; the NAS does it. These are their last runs.</div></div>';
+    }
+    $('view').innerHTML = html;
   });
 };
 
@@ -881,7 +1013,7 @@ function drawToday(r) {
       '<button class="btn ghost" id="tPrev">◀ Previous day</button><button class="btn ghost" id="tNext"' + (r.date >= r.today ? ' disabled' : '') + '>Next day ▶</button>' +
       '<button class="btn ghost" id="tToday">Today</button>' +
       '<div class="f"><label>Search</label><input id="tQ" placeholder="Name, ID, dept, place" value="' + esc(UI.q) + '"></div><span class="sp"></span>' +
-      '<button class="btn ghost" id="tCsv">Export Excel</button><button class="btn ghost" id="tLv" title="Record leave without an application">+ Mark leave</button><button class="btn" id="tAdd">+ Add / correct attendance</button></div>' +
+      '<button class="btn ghost" id="tCsv">Export Excel</button><button class="btn ghost" id="tLv" title="Record leave without an application">+ Mark leave</button><button class="btn ghost" id="tOd" title="Record on duty (OD) work outside the office">+ Mark OD</button><button class="btn" id="tAdd">+ Add / correct attendance</button></div>' +
       '<p class="mut" style="margin:-4px 0 12px">' + esc(dd(r.date) + ', ' + r.day + ' · ' + r.dayType) + '</p>' +
       '<div class="tiles">' + tiles.map(function (t) { return '<div class="tile click' + (f === t[0] ? ' sel' : '') + '" data-f="' + t[0] + '"><b>' + t[1] + '</b><span>' + t[2] + '</span></div>'; }).join('') + '</div>' +
       table('tTable', [
@@ -896,7 +1028,7 @@ function drawToday(r) {
         { h: 'Mode', v: function (x) { return x.mode || ''; } },
         { h: 'Place', v: function (x) { return x.place || ''; } },
         { h: 'Remarks', v: function (x) { return x.remarks || ''; }, html: function (x) { return '<span class="sm mut">' + esc(x.remarks || '') + '</span>'; } },
-        { h: '', html: function (x) { return (!x.inTime && (x.state === 'Absent' || x.state === 'Not marked') ? '<button class="btn ghost sm" data-mlv="' + esc(x.empId) + '" title="Mark leave for this day">Mark leave</button>' : '') + (x.state === 'Leave' ? '<button class="btn ghost sm" data-elv="' + esc(x.empId) + '" title="Change or cancel this leave">Edit leave</button>' : '') + (x.state === 'Off' && !x.inTime ? '' : '<button class="btn ghost sm" data-edit="' + esc(x.empId) + '">' + (x.inTime ? 'Edit' : 'Add') + '</button>'); }, cls: 'act' }
+        { h: '', html: function (x) { return (!x.inTime && (x.state === 'Absent' || x.state === 'Not marked') ? '<button class="btn ghost sm" data-mlv="' + esc(x.empId) + '" title="Mark leave for this day">Mark leave</button><button class="btn ghost sm" data-mod="' + esc(x.empId) + '" title="Mark on duty (OD) for this day">Mark OD</button>' : '') + (x.state === 'Leave' ? '<button class="btn ghost sm" data-elv="' + esc(x.empId) + '" title="Change or cancel this leave">Edit leave</button>' : '') + (x.state === 'Off' && !x.inTime ? '' : '<button class="btn ghost sm" data-edit="' + esc(x.empId) + '">' + (x.inTime ? 'Edit' : 'Add') + '</button>'); }, cls: 'act' }
       ], rows, 'No employees match');
     $('view').innerHTML = html;
     $('tDate').onchange = function () { if (this.value) { UI.date = this.value; RENDER.today(); } };
@@ -907,6 +1039,7 @@ function drawToday(r) {
     $('view').querySelectorAll('.tile[data-f]').forEach(function (t) { t.onclick = function () { UI.filter = t.dataset.f; drawToday(r); }; });
     $('tAdd').onclick = function () { editAttendance({ date: r.date }); };
     $('tLv').onclick = function () { markLeave({ from: r.date, to: r.date }); };
+    $('tOd').onclick = function () { markOD({ from: r.date, to: r.date }); };
     $('tCsv').onclick = function () {
       downloadCsv('Attendance ' + dd(r.date), [['Date', 'EmpID', 'Name', 'Department', 'State', 'Status', 'In', 'Out', 'Hours', 'Mode', 'Place', 'Remarks']].concat(rows.map(function (x) {
         return [dd(r.date), x.empId, x.name, x.dept, x.state, x.status, x.inTime, x.outTime, x.hours, x.mode, x.place, x.remarks];
@@ -916,6 +1049,7 @@ function drawToday(r) {
     var rowClick = $('view').onclick;
     $('view').onclick = function (ev) {
       var m = ev.target.closest('[data-mlv]'); if (m) { markLeave({ empId: m.dataset.mlv, from: r.date, to: r.date }); return; }
+      var od = ev.target.closest('[data-mod]'); if (od) { markOD({ empId: od.dataset.mod, from: r.date, to: r.date }); return; }
       var el = ev.target.closest('[data-elv]'); if (el) { editLeaveOn(el.dataset.elv, r.date); return; }
       rowClick.call(this, ev);
     };
@@ -948,7 +1082,7 @@ function editAttendance(o) {
     '<div class="hint">Late / Half Day and hours are worked out from the times and your settings. The record is marked "' + (o.exists ? 'Edited' : 'Added') + ' by ' + esc(S.user.name) + '". Leave check-out empty if the person has not left yet.</div>';
   if (o.empId && !activeEmps().some(function (e) { return e.empId === o.empId; })) html = html.replace('</select>', '<option selected value="' + esc(o.empId) + '">' + esc(o.empId) + '</option></select>');
   modal(o.exists ? 'Correct attendance' : 'Add attendance', html, {
-    left: o.exists ? '<button class="btn red" id="aDel">Delete record</button>' : '<button class="btn ghost" id="aLv" title="The person was on leave: record leave instead of attendance">Mark leave instead</button>',
+    left: o.exists ? '<button class="btn red" id="aDel">Delete record</button>' : '<button class="btn ghost" id="aLv" title="The person was on leave: record leave instead of attendance">Mark leave instead</button><button class="btn ghost" id="aOd" title="The person was on duty outside the office">Mark OD instead</button>',
     save: function () {
       var emp = o.empId || val('aEmp');
       if (!emp) throw new Error('Choose the employee');
@@ -956,6 +1090,7 @@ function editAttendance(o) {
     }
   });
   if (!o.exists) $('aLv').onclick = function () { markLeave({ empId: o.empId || val('aEmp'), from: val('aDate') || o.date, to: val('aDate') || o.date }); };
+  if (!o.exists) $('aOd').onclick = function () { markOD({ empId: o.empId || val('aEmp'), from: val('aDate') || o.date, to: val('aDate') || o.date }); };
   if (o.exists) $('aDel').onclick = function () {
     confirmBox('Delete attendance record', 'Delete the attendance record of <b>' + esc(o.empId) + '</b> on <b>' + dd(o.date) + '</b>? This removes the row from the sheet.', 'Delete', function () {
       return api('deleteAttendance', { empId: o.empId, date: o.date }).then(function (d) { return d.message; });
@@ -978,7 +1113,7 @@ function employeeMonth(empId, month) {
       r.days.map(function (x) {
         var canEdit = x.date <= r.today && x.kind !== '-';
         return '<tr><td>' + dd(x.date) + '</td><td>' + x.day + '</td><td>' + kindTag(x.kind) + (x.note ? ' <span class="sm mut">' + esc(x.note) + '</span>' : '') + '</td><td>' + esc(x.inTime || '') + '</td><td>' + esc(x.outTime || '') + '</td><td class="r">' + esc(x.hours || '') + '</td><td>' + esc(x.place || '') + '</td>' +
-          '<td class="act">' + (canEdit && !x.inTime && (x.kind === 'Absent' || x.kind === 'Not marked') ? '<button class="btn ghost sm" data-lv="' + x.date + '" title="Mark leave for this day">Leave</button>' : '') + (x.kind === 'Leave' ? '<button class="btn ghost sm" data-elv="' + x.date + '" title="Change or cancel this leave">Edit leave</button>' : '') + (canEdit ? '<button class="btn ghost sm" data-d="' + x.date + '">' + (x.inTime ? 'Edit' : 'Add') + '</button>' : '') + '</td></tr>';
+          '<td class="act">' + (canEdit && !x.inTime && (x.kind === 'Absent' || x.kind === 'Not marked') ? '<button class="btn ghost sm" data-lv="' + x.date + '" title="Mark leave for this day">Leave</button><button class="btn ghost sm" data-od="' + x.date + '" title="Mark on duty (OD) for this day">OD</button>' : '') + (x.kind === 'Leave' ? '<button class="btn ghost sm" data-elv="' + x.date + '" title="Change or cancel this leave">Edit leave</button>' : '') + (canEdit ? '<button class="btn ghost sm" data-d="' + x.date + '">' + (x.inTime ? 'Edit' : 'Add') + '</button>' : '') + '</td></tr>';
       }).join('') + '</tbody></table></div>';
     modal(r.employee.name + ' (' + r.employee.empId + ')' + (r.employee.dept ? ' · ' + r.employee.dept : ''), html, { wide: true, noFocus: true });
     $('emPrev').onclick = function () { employeeMonth(empId, addMonths(r.month, -1)); };
@@ -989,6 +1124,9 @@ function employeeMonth(empId, month) {
     $('modal').querySelectorAll('[data-elv]').forEach(function (b) {
       b.onclick = function () { editLeaveOn(empId, b.dataset.elv, function () { employeeMonth(empId, r.month); }); };
     });
+    $('modal').querySelectorAll('[data-od]').forEach(function (b) {
+      b.onclick = function () { markOD({ empId: empId, from: b.dataset.od, to: b.dataset.od, back: function () { employeeMonth(empId, r.month); } }); };
+    });
     $('modal').querySelectorAll('[data-lv]').forEach(function (b) {
       b.onclick = function () { markLeave({ empId: empId, from: b.dataset.lv, to: b.dataset.lv, back: function () { employeeMonth(empId, r.month); } }); };
     });
@@ -998,15 +1136,15 @@ function employeeMonth(empId, month) {
   }).catch(function (e) { toast(e.message, true); });
 }
 
-/* ------------------------------------------------------------ work-hour rules (kept on this PC) */
+/* ------------------------------------------------------------ work-hour rules (shared in the sheet, tab AdminPrefs) */
 var RULE_DEFAULTS = { basicHours: 9, otMinHours: 3, offDayAllOt: false, foodAmount: 100, siteIsOD: true };
 function rules() {
-  var r = {}; try { r = JSON.parse(store.get('rules') || '{}'); } catch (e) { r = {}; }
+  var r = {}; try { r = JSON.parse(pref('rules') || '{}'); } catch (e) { r = {}; }
   return Object.assign({}, RULE_DEFAULTS, r);
 }
 function editRules(after) {
   var R = rules();
-  var html = '<p class="mut sm">Used for the register, the hours columns and the Monthly Status Report. Saved on this PC.</p><div class="two">' +
+  var html = '<p class="mut sm">Used for the register, the hours columns and the Monthly Status Report. Shared by all admins.</p><div class="two">' +
     '<div><label>Basic work hours per day</label><input type="number" id="ruBasic" min="1" max="24" step="0.5" value="' + R.basicHours + '"><div class="hint">Time above this is OT.</div></div>' +
     '<div><label>OT counts only when it is at least (hours)</label><input type="number" id="ruOtMin" min="0" max="12" step="0.5" value="' + R.otMinHours + '"><div class="hint">Less than this stays in work hours.</div></div>' +
     '<div><label>Food allowance per OT day (₹)</label><input type="number" id="ruFood" min="0" step="10" value="' + R.foodAmount + '"></div>' +
@@ -1016,8 +1154,8 @@ function editRules(after) {
   modal('Hours, OT and report rules', html, {
     save: function () {
       var n = function (id) { var v = parseFloat(val(id)); if (isNaN(v) || v < 0) throw new Error('Check the numbers'); return v; };
-      store.set('rules', JSON.stringify({ basicHours: n('ruBasic') || 9, otMinHours: n('ruOtMin'), foodAmount: n('ruFood'), offDayAllOt: val('ruOff') === '1', siteIsOD: val('ruOd') === '1' }));
-      return 'Rules saved';
+      return setPref('rules', JSON.stringify({ basicHours: n('ruBasic') || 9, otMinHours: n('ruOtMin'), foodAmount: n('ruFood'), offDayAllOt: val('ruOff') === '1', siteIsOD: val('ruOd') === '1' }))
+        .then(function () { return 'Rules saved'; });
     }
   });
 }
@@ -1104,8 +1242,8 @@ function monthTotals(days, R, penalty) {
   return t;
 }
 
-/** Penalty days are entered by hand per employee per month and kept on this PC. */
-function penalties(month) { try { return JSON.parse(store.get('pen_' + month) || '{}'); } catch (e) { return {}; } }
+/** Penalty days are entered by hand per employee per month (shared in the sheet). */
+function penalties(month) { try { return JSON.parse(pref('pen_' + month) || '{}'); } catch (e) { return {}; } }
 function editPenalty(r, empId) {
   var e = r.employees.filter(function (x) { return x.employee.empId === empId; })[0], pen = penalties(r.month);
   modal('Penalty: ' + e.employee.name, '<p class="mut sm">' + monthName(r.month) + ' · ' + e.tot.late + ' late arrival(s) this month.</p><label>Penalty (days, deducted from Total)</label><input type="number" id="penV" min="0" max="31" step="0.25" value="' + (pen[empId] || '') + '">', {
@@ -1113,8 +1251,7 @@ function editPenalty(r, empId) {
       var v = val('penV'), n = parseFloat(v);
       if (v && (isNaN(n) || n < 0 || n > 31)) throw new Error('Enter a number of days between 0 and 31');
       if (v && n) pen[empId] = n; else delete pen[empId];
-      store.set('pen_' + r.month, Object.keys(pen).length ? JSON.stringify(pen) : '');
-      r.C = null; return 'Penalty saved';
+      return setPref('pen_' + r.month, Object.keys(pen).length ? JSON.stringify(pen) : '').then(function () { r.C = null; return 'Penalty saved'; });
     }
   });
 }
@@ -1543,6 +1680,34 @@ function markLeave(o) {
   $('mlTo').onchange = function () { force = false; };
   showBal();
 }
+/** Admin marks On Duty (OD): the employee worked outside the office (site, client, travel). Saved as attendance with Mode Site. */
+function markOD(o) {
+  o = o || {};
+  var emps = activeEmps().slice().sort(function (a, b) { return a.name.localeCompare(b.name); });
+  var sites = (S.data.locations || []).filter(function (l) { return l.type === 'Site'; }).map(function (l) { return l.name; });
+  var t0 = o.from || today();
+  var html = '<p class="mut sm">For work outside the office: site, client visit or travel. It counts as present and shows as OD in the register. For a range of dates, weekly offs, holidays and leave days are skipped. A day that already has attendance is changed to OD and keeps its times.</p>' +
+    '<label>Employee</label><select id="odE">' + (o.empId ? '' : '<option value="">Choose…</option>') + emps.map(function (u) { return '<option value="' + esc(u.empId) + '"' + (u.empId === o.empId ? ' selected' : '') + '>' + esc(u.name) + ' (' + esc(u.empId) + ')</option>'; }).join('') + '</select>' +
+    '<div class="two"><div><label>From</label><input type="date" id="odF" value="' + esc(t0) + '" max="' + today() + '"></div><div><label>To</label><input type="date" id="odT" value="' + esc(o.to || t0) + '" max="' + today() + '"></div>' +
+    '<div><label>Start time</label><input type="time" id="odIn"></div><div><label>End time</label><input type="time" id="odOut"></div></div>' +
+    '<label>Place of duty</label><input id="odP" list="odSites" maxlength="60" placeholder="e.g. client site name"><datalist id="odSites">' + sites.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>' +
+    '<label>Note (optional)</label><input id="odN" maxlength="120" placeholder="e.g. Machine installation">';
+  modal('Mark OD (on duty)', html, {
+    saveText: 'Mark OD',
+    save: function () {
+      var q = { empId: val('odE'), from: val('odF'), to: val('odT') || val('odF'), inTime: val('odIn'), outTime: val('odOut'), place: val('odP'), note: val('odN') };
+      if (!q.empId) throw new Error('Choose the employee');
+      if (!q.place) throw new Error('Enter the place of duty');
+      return api('adminMarkOD', q).then(function (d) { if (o.back) setTimeout(o.back, 50); return d.message; });
+    }
+  });
+  var setShift = function () {
+    var e = (S.data.employees || []).filter(function (x) { return x.empId === val('odE'); })[0];
+    $('odIn').value = (e && e.shiftStart) || ''; $('odOut').value = (e && e.shiftEnd) || '';
+  };
+  $('odE').onchange = setShift; setShift();
+  $('odF').onchange = function () { if (!val('odT') || val('odT') < val('odF')) $('odT').value = val('odF'); };
+}
 /** Opens the approved leave covering this employee and date for editing. */
 function editLeaveOn(empId, date, back) {
   return api('adminLeaves', { all: true }).then(function (r) {
@@ -1741,7 +1906,7 @@ var SLIPPDF = (function () {
     // Employee pay summary
     color(BROWN); text(L + 10, y - 14, 'EMPLOYEE PAY SUMMARY', 8, true);
     var left = [['Employee Name', s.name], ['Designation', s.designation], ['Date of Joining', ddmmyyyy(s.join)], ['Paid Days', num(s.paidDays)], ['Work Location', meta.workLocation || 'Head Office']];
-    var right = [['Employee No', s.empId], ['Department', s.dept], ['Bank Account No', s.AccountNo], ['LOP Days', num(s.lopDays)], ['UAN', s.UAN], ['PAN', s.PAN]];
+    var right = [['Employee No', s.empNo || s.empId], ['Department', s.dept], ['Bank Account No', s.AccountNo], ['LOP Days', num(s.lopDays)], ['UAN', s.UAN], ['PAN', s.PAN]];
     var half = (R - L) / 2, rh = 16.5, dy = y - 30;
     var det = function (list, x) {
       var yy = dy;
@@ -2131,13 +2296,15 @@ function salExcel() {
 
 /* ------------------------------------------------------------ employees */
 RENDER.employees = function () {
-  var list = (S.data.employees || []).filter(function (e) { return (UI.empInactive || e.active) && matches(UI.q, [e.empId, e.name, e.dept, e.role, e.designation || '', (e.hodOf || []).length ? 'hod' : '']); });
+  var list = (S.data.employees || []).filter(function (e) { return (UI.empInactive || e.active) && matches(UI.q, [e.empId, e.empNo || '', e.bioId || '', e.name, e.dept, e.role, e.designation || '', (e.hodOf || []).length ? 'hod' : '']); });
   var total = S.data.employees.length, act = activeEmps().length;
   $('view').innerHTML = '<div class="bar"><div class="f"><label>Search</label><input id="eQ" value="' + esc(UI.q) + '" placeholder="Name, ID, dept"></div>' +
     '<label style="display:flex;gap:6px;align-items:center;margin:0 0 8px"><input type="checkbox" id="eIn"' + (UI.empInactive ? ' checked' : '') + '> Show inactive (' + (total - act) + ')</label><span class="sp"></span>' +
     '<button class="btn ghost" id="eCsv">Export Excel</button><button class="btn" id="eAdd">+ Add employee</button></div>' +
     table('eTable', [
-      { h: 'Emp ID', v: function (e) { return e.empId; } },
+      { h: 'Emp ID', v: function (e) { return e.empId; } }].concat(hasEmpNo() ? [
+      { h: 'Employee No', v: function (e) { return e.empNo || ''; } },
+      { h: 'Machine ID', v: function (e) { return e.bioId || e.empId; }, html: function (e) { return e.bioId ? esc(e.bioId) : '<span class="mut">' + esc(e.empId) + '</span>'; } }] : []).concat([
       { h: 'Name', v: function (e) { return e.name; }, html: function (e) { return '<a href="#" data-emp="' + esc(e.empId) + '">' + esc(e.name) + '</a>'; } },
       { h: 'Designation', v: function (e) { return e.designation || ''; } },
       { h: 'Department', v: function (e) { return e.dept; }, html: function (e) { return esc(e.dept) + ((e.hodOf || []).length ? ' <span class="tag ok" title="HOD of ' + esc(e.hodOf.join(', ')) + '">HOD</span>' : ''); } },
@@ -2148,11 +2315,11 @@ RENDER.employees = function () {
       { h: 'Weekly off', v: function (e) { return e.weeklyOff || ''; }, html: function (e) { return e.weeklyOff ? esc(e.weeklyOff === 'None' ? 'No weekly off' : e.weeklyOff.replace(/,/g, ', ')) : '<span class="mut">' + esc((S.data.settings || {}).WeeklyOff || '-') + ' (company)</span>'; } },
       { h: 'Phone', v: function (e) { return e.phoneLocked ? 1 : 0; }, html: function (e) { return e.phoneLocked ? 'Locked to a phone' : '<span class="mut">Not signed in yet</span>'; } },
       { h: '', cls: 'act', html: function (e) { return (e.phoneLocked ? '<button class="btn ghost sm" data-reset="' + esc(e.empId) + '">Reset phone</button>' : '') + '<button class="btn ghost sm" data-bal="' + esc(e.empId) + '">Leave balance</button><button class="btn sm" data-edit="' + esc(e.empId) + '">Edit</button>'; } }
-    ], list, 'No employees') + '<p class="mut sm">' + act + ' active of ' + total + '. Employees are never deleted; set them inactive so their history stays.</p>';
+    ]), list, 'No employees') + '<p class="mut sm">' + act + ' active of ' + total + '. Employees are never deleted; set them inactive so their history stays.</p>';
   searchBox('eQ', RENDER.employees);
   $('eIn').onchange = function () { UI.empInactive = this.checked; RENDER.employees(); };
   $('eAdd').onclick = function () { editEmployee(null); };
-  $('eCsv').onclick = function () { downloadCsv('Employees', [['EmpID', 'Name', 'Designation', 'Department', 'HOD of', 'Role', 'Active', 'JoinDate', 'Shift', 'WeeklyOff', 'PhoneLocked']].concat(list.map(function (e) { return [e.empId, e.name, e.designation || '', e.dept, (e.hodOf || []).join(', '), e.role, e.active ? 'Y' : 'N', dd(e.join), shiftText(e), e.weeklyOff || 'Company: ' + ((S.data.settings || {}).WeeklyOff || ''), e.phoneLocked ? 'Y' : 'N']; }))); };
+  $('eCsv').onclick = function () { downloadCsv('Employees', [['EmpID', 'EmployeeNo', 'MachineID', 'Name', 'Designation', 'Department', 'HOD of', 'Role', 'Active', 'JoinDate', 'Shift', 'WeeklyOff', 'PhoneLocked']].concat(list.map(function (e) { return [e.empId, e.empNo || '', e.bioId || e.empId, e.name, e.designation || '', e.dept, (e.hodOf || []).join(', '), e.role, e.active ? 'Y' : 'N', dd(e.join), shiftText(e), e.weeklyOff || 'Company: ' + ((S.data.settings || {}).WeeklyOff || ''), e.phoneLocked ? 'Y' : 'N']; }))); };
   $('view').onclick = function (ev) {
     var a = ev.target.closest('[data-emp]'); if (a) { ev.preventDefault(); employeeMonth(a.dataset.emp, ''); return; }
     var b = ev.target.closest('[data-edit]'); if (b) { editEmployee(S.data.employees.filter(function (e) { return e.empId === b.dataset.edit; })[0]); return; }
@@ -2165,6 +2332,8 @@ RENDER.employees = function () {
     }
   };
 };
+/** Backend v24+: Employee No (company number) and Machine ID are separate from the sign-in Employee ID. */
+function hasEmpNo() { return (S.data.employees || []).some(function (x) { return x.empNo !== undefined; }); }
 function editEmployee(e) {
   var isNew = !e; e = e || { active: true, role: 'employee' };
   var depts = {}; (S.data.departments || []).forEach(function (x) { depts[x.name] = 1; }); (S.data.employees || []).forEach(function (x) { if (x.dept) depts[x.dept] = 1; });
@@ -2176,8 +2345,11 @@ function editEmployee(e) {
   (S.data.employees || []).forEach(function (x) { String(x.holidayGroup || '').split(',').forEach(function (g) { g = g.trim(); if (g) hgs[g] = 1; }); });   // backend v17+: every employee has their own shift and weekly off
   if (hasShift && isNew) { e.weeklyOff = DF.weeklyOff; e.shiftStart = DF.shiftStart; e.shiftEnd = DF.shiftEnd; }
   var ownWo = (e.weeklyOff && e.weeklyOff !== 'None' ? e.weeklyOff : hasShift ? '' : coWo).split(',').map(function (x) { return x.trim(); });
-  var html = '<div class="two"><div><label>Employee ID</label><input id="eId" value="' + esc(e.empId || '') + '"' + (isNew ? '' : ' readonly') + ' placeholder="e.g. 1005"></div>' +
+  var hasNo = hasEmpNo();
+  var html = '<div class="two"><div><label>Employee ID' + (hasNo ? ' (used to sign in)' : '') + '</label><input id="eId" value="' + esc(e.empId || '') + '"' + (isNew ? '' : ' readonly') + ' placeholder="e.g. 1005"></div>' +
     '<div><label>Name</label><input id="eName" value="' + esc(e.name || '') + '"></div>' +
+    (hasNo ? '<div><label>Employee No</label><input id="eNo" maxlength="30" value="' + esc(e.empNo || '') + '" placeholder="e.g. KEM/03"><div class="mut sm">Company employee number, shown on salary slips.</div></div>' +
+      '<div><label>Machine ID</label><input id="eBio" maxlength="30" value="' + esc(e.bioId || '') + '" placeholder="Same as Employee ID"><div class="mut sm">User number in the biometric machine. Leave empty if it is the same as the Employee ID.</div></div>' : '') +
     '<div><label>Department</label><input id="eDept" list="deptList" value="' + esc(e.dept || '') + '"><datalist id="deptList">' + Object.keys(depts).map(function (d) { return '<option value="' + esc(d) + '">'; }).join('') + '</datalist></div>' +
     (hasOrg ? '<div><label>Designation</label><input id="eDesig" maxlength="60" value="' + esc(e.designation || '') + '" placeholder="e.g. Service Engineer"></div>' +
       '<div><label>HOD of this department</label><select id="eHod"><option value="N">No</option><option value="Y"' + (isHod ? ' selected' : '') + '>Yes</option></select><div class="mut sm">Leave requests from the department go to the HOD.</div><div class="mut sm" id="eHodNote"></div></div>' : '') +
@@ -2200,6 +2372,7 @@ function editEmployee(e) {
       var q = { isNew: isNew, empId: val('eId'), name: val('eName'), dept: val('eDept'), join: val('eJoin'), role: val('eRole'), active: val('eAct') === 'Y', pin: val('ePin') };
       if (hasOrg) { q.designation = val('eDesig'); q.isHod = val('eHod') === 'Y'; q.accountant = val('eAcc') === 'Y'; }
       if (hasHg) q.holidayGroup = val('eHg');
+      if (hasNo) { q.empNo = val('eNo'); q.bioId = val('eBio'); }
       if (hasShift) {
         q.shiftStart = val('eSs'); q.shiftEnd = val('eSe');
         if (!q.shiftStart || !q.shiftEnd) throw new Error('Enter the shift start and end times');
@@ -2439,9 +2612,9 @@ var RATE_TIERS = [['Gold', 30, 8, 10], ['Silver', 15, 5, 6], ['Bronze', 5, 2, 3]
 var RATE_CFG_DEFAULT = { veryLate: '10:00', missedInAfter: '14:00', odLate: true, shift: {}, exclude: {}, warn: {} };
 var RATE = { cache: {}, res: null };
 
-function rateCfg() { var c = {}; try { c = JSON.parse(store.get('rateCfg') || '{}'); } catch (e) { c = {}; } return Object.assign({}, RATE_CFG_DEFAULT, c); }
-function saveRateCfg(c) { store.set('rateCfg', JSON.stringify(c)); }
-function routeB() { try { return JSON.parse(store.get('rateB') || '{}'); } catch (e) { return {}; } }
+function rateCfg() { var c = {}; try { c = JSON.parse(pref('rateCfg') || '{}'); } catch (e) { c = {}; } return Object.assign({}, RATE_CFG_DEFAULT, c); }
+function saveRateCfg(c) { return setPref('rateCfg', JSON.stringify(c)); }
+function routeB() { try { return JSON.parse(pref('rateB') || '{}'); } catch (e) { return {}; } }
 function bandOf(score) { for (var i = 0; i < RATE_BANDS.length; i++) if (score >= RATE_BANDS[i][0]) return { code: RATE_BANDS[i][1], name: RATE_BANDS[i][2], pay: RATE_BANDS[i][3] }; }
 function linPts(p, actual) { var v = p.max * (p.zero - actual) / (p.zero - p.full); return Math.max(0, Math.min(p.max, v)); }
 function isoAdd(iso, n) { var p = iso.split('-'), d = new Date(+p[0], +p[1] - 1, +p[2] + n); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
@@ -2741,7 +2914,7 @@ function rateCardModal(res, empId) {
   var cfg = rateCfg(), rb = routeB(), b = rb[empId] || {};
   var ms = res.months.filter(function (m) { return m >= r.first.slice(0, 7) && m <= r.last.slice(0, 7); });
   var html = '<div class="rp-wrap' + (rateBW() ? ' bw' : '') + '">' + rpCardPage(r, res) + '</div>' +
-    '<h3 style="margin:18px 0 4px">Manager inputs</h3><p class="mut sm" style="margin:0">Office staff (Route B): score 0–12 a month = deadlines met early + support in peak periods + extra responsibility + improvement with evidence, each 0–3. Saved on this PC.</p>' +
+    '<h3 style="margin:18px 0 4px">Manager inputs</h3><p class="mut sm" style="margin:0">Office staff (Route B): score 0–12 a month = deadlines met early + support in peak periods + extra responsibility + improvement with evidence, each 0–3. Shared by all admins.</p>' +
     '<div class="two">' + ms.map(function (m) { return '<div><label>' + monthName(m) + '</label><input type="number" min="0" max="12" step="1" data-rbm="' + m + '" value="' + esc(b[m] === undefined ? '' : b[m]) + '" placeholder="not scored"></div>'; }).join('') + '</div>' +
     '<label style="display:flex;gap:8px;align-items:center;margin-top:14px"><input type="checkbox" id="rcWarn"' + (cfg.warn[empId] ? ' checked' : '') + '> A warning or show-cause notice is open (no effort bonus)</label>';
   modal(r.emp.name + ' · rating card', html, {
@@ -2755,20 +2928,24 @@ function rateCardModal(res, empId) {
       });
       Object.keys(b).forEach(function (m) { if (ms.indexOf(m) < 0) nb[m] = b[m]; });
       if (Object.keys(nb).length) rb[empId] = nb; else delete rb[empId];
-      store.set('rateB', JSON.stringify(rb));
-      cfg = rateCfg(); if ($('rcWarn').checked) cfg.warn[empId] = true; else delete cfg.warn[empId]; saveRateCfg(cfg);
-      setTimeout(function () { rateAll(res.from, res.to).then(drawRating); }, 0);
-      return 'Saved';
+      var warn = $('rcWarn').checked;
+      return setPref('rateB', JSON.stringify(rb)).then(function () {
+        cfg = rateCfg(); if (warn) cfg.warn[empId] = true; else delete cfg.warn[empId];
+        return saveRateCfg(cfg);
+      }).then(function () {
+        setTimeout(function () { rateAll(res.from, res.to).then(drawRating); }, 0);
+        return 'Saved';
+      });
     }
   });
   $('rcPrint').onclick = function () { printCards(res, [r], true); };
 }
 
-/** Settings that are not in the backend: very-late time, shift exceptions, exclusions. Saved on this PC. */
+/** Settings that are not in the backend: very-late time, shift exceptions, exclusions. Shared in the sheet. */
 function rateSettings() {
   var cfg = rateCfg(), emps = activeEmps().slice().sort(function (a, b) { return a.name.localeCompare(b.name); });
   var s = S.data.settings || {};
-  var html = '<p class="mut sm">Late = punch-in after ' + (S.data.defaults ? 'each employee\'s shift start' : 'Office start (now ' + esc(s.OfficeStartTime || '09:30') + ')') + ' + ' + esc(s.LateGraceMinutes || 0) + ' grace min. These rating settings are saved on this PC.</p><div class="two">' +
+  var html = '<p class="mut sm">Late = punch-in after ' + (S.data.defaults ? 'each employee\'s shift start' : 'Office start (now ' + esc(s.OfficeStartTime || '09:30') + ')') + ' + ' + esc(s.LateGraceMinutes || 0) + ' grace min. These rating settings are shared by all admins.</p><div class="two">' +
     '<div><label>Very late after</label><input type="time" id="rsVl" value="' + esc(cfg.veryLate) + '"></div>' +
     '<div><label>Punch-in at or after this is a missed in-punch</label><input type="time" id="rsMi" value="' + esc(cfg.missedInAfter) + '"></div>' +
     '<div><label>Site (OD) days</label><select id="rsOd"><option value="1">Check app check-in time for late arrival (site-log rule)</option><option value="0"' + (cfg.odLate ? '' : ' selected') + '>Do not check OD days</option></select></div></div>' +
@@ -2787,9 +2964,10 @@ function rateSettings() {
       c.shift = {}; c.exclude = {};
       $('modal').querySelectorAll('[data-sh]').forEach(function (i) { var v = parseFloat(i.value); if (v) c.shift[i.dataset.sh] = v; });
       $('modal').querySelectorAll('[data-ex]').forEach(function (i) { if (i.value) c.exclude[i.dataset.ex] = i.value; });
-      saveRateCfg(c);
-      setTimeout(function () { if (S.view === 'rating' && RATE.res) rateAll(RATE.res.from, RATE.res.to).then(drawRating); }, 0);
-      return 'Rating settings saved';
+      return saveRateCfg(c).then(function () {
+        setTimeout(function () { if (S.view === 'rating' && RATE.res) rateAll(RATE.res.from, RATE.res.to).then(drawRating); }, 0);
+        return 'Rating settings saved';
+      });
     }
   });
 }
@@ -2866,7 +3044,7 @@ function ratingExcel(res) {
     'Working days = present + site (OD) + half days + approved leave + loss of pay + absent. Loss-of-pay (LOP) leave is its own category: it is a working day but not unauthorised absence, so it is not penalised. Present days = office days + Sundays/off-days worked (half off-days count 0.5).',
     'Missed punch = present day with no check-out, or a punch-in at or after ' + cfg.missedInAfter + '. ' + (cfg.odLate ? 'Site (OD) days count too: their app check-in time is the site reporting time, so after the late time it is a late arrival.' : 'Site (OD) days are not checked.'),
     'Excluded: ' + (res.excluded.map(function (x) { return x.emp.name + ' (' + x.why + ')'; }).join(', ') || 'none') + '. Leavers: ' + (res.leavers.map(function (r) { return r.emp.name; }).join(', ') || 'none') + '.',
-    'Office effort scores (Route B), open warnings, shift exceptions and HR penalty days are entered in the admin app on this PC. Penalty days are shown for reference only and are not scored.'
+    'Office effort scores (Route B), open warnings, shift exceptions and HR penalty days are entered in the admin app. Penalty days are shown for reference only and are not scored.'
   ];
   saveXlsx('Attendance rating ' + res.from + ' to ' + res.to, [
     { name: 'Scorecard', rows: board('Attendance & punctuality rating – established team', res.established), cols: widths, freeze: { row: 4, col: 3 }, landscape: true },
