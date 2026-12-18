@@ -1120,6 +1120,10 @@ function pushMessaging() {
     PUSH.msg.onMessage(function (p) {
       var n = (p && p.notification) || {};
       toast((n.title || 'New notification') + (n.body ? ': ' + String(n.body).split('\n')[0] : ''));
+      // Also put it in the phone's notification panel (Firebase does that by itself only when the app is closed).
+      navigator.serviceWorker.ready.then(function (reg) {
+        return reg.showNotification(n.title || 'Kinemach Attendance', { body: n.body || '', icon: n.icon || 'icon-192.png', tag: 'leave', data: { appLink: location.href } });
+      }).catch(function () { });
       memClear();
       if (S.tab === 'approve') loadApprovals(); else if (S.tab === 'leave') loadLeave();
     });
