@@ -2368,7 +2368,8 @@ function editEmployee(e) {
     '<div><label>Join date (optional)</label><input type="date" id="eJoin" value="' + esc(e.join || '') + '"></div>' +
     '<div><label>Role</label><select id="eRole"><option value="employee">Employee</option><option value="admin"' + (e.role === 'admin' ? ' selected' : '') + '>Admin</option>' + (hasOrg ? '<option value="director"' + (e.role === 'director' ? ' selected' : '') + '>Director (full admin access, decides any leave request)</option>' : '') + '</select></div>' +
     (hasOrg ? '<div><label>Accountant</label><select id="eAcc"><option value="N">No</option><option value="Y"' + (e.accountant ? ' selected' : '') + '>Yes: enters salaries and makes salary slips</option></select></div>' +
-      '<div><label>HR Manager</label><select id="eHr"><option value="N">No</option><option value="Y"' + (e.hr ? ' selected' : '') + '>Yes: gives the final (3rd) leave approval</option></select></div>' : '') +
+      '<div><label>HR Manager</label><select id="eHr"><option value="N">No</option><option value="Y"' + (e.hr ? ' selected' : '') + '>Yes: gives the final (3rd) leave approval</option></select></div>' +
+      '<div><label>E-mail (for leave e-mails)</label><input id="eMail" type="email" maxlength="100" value="' + esc(e.email || '') + '" placeholder="name@kinemach.com"><div class="mut sm">Leave requests to approve, and approved/rejected notices, are e-mailed here.</div></div>' : '') +
     '<div><label>Status</label><select id="eAct"><option value="Y">Active</option><option value="N"' + (e.active ? '' : ' selected') + '>Inactive (left the company)</option></select></div></div>' +
     (hasShift ? '<div class="two"><div><label>Shift start</label><input type="time" id="eSs" value="' + esc(e.shiftStart || '') + '"></div><div><label>Shift end</label><input type="time" id="eSe" value="' + esc(e.shiftEnd || '') + '"></div></div>' +
       '<div class="hint">Late = check-in after shift start + ' + esc((S.data.settings || {}).LateGraceMinutes || 0) + ' grace minutes. Time beyond the shift length counts towards OT in the register.</div>' +
@@ -2383,7 +2384,7 @@ function editEmployee(e) {
     left: !isNew && e.phoneLocked ? '<button class="btn ghost" id="eReset">Reset phone lock</button>' : '',
     save: function () {
       var q = { isNew: isNew, empId: val('eId'), name: val('eName'), dept: val('eDept'), join: val('eJoin'), role: val('eRole'), active: val('eAct') === 'Y', pin: val('ePin') };
-      if (hasOrg) { q.designation = val('eDesig'); q.isHod = val('eHod') === 'Y'; q.accountant = val('eAcc') === 'Y'; q.hr = val('eHr') === 'Y'; }
+      if (hasOrg) { q.designation = val('eDesig'); q.isHod = val('eHod') === 'Y'; q.accountant = val('eAcc') === 'Y'; q.hr = val('eHr') === 'Y'; q.email = val('eMail'); }
       if (hasHg) q.holidayGroup = val('eHg');
       if (hasNo) { q.empNo = val('eNo'); q.bioId = val('eBio'); }
       if (hasShift) {
