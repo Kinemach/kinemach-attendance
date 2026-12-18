@@ -128,6 +128,7 @@ th{color:var(--mut);font-weight:600;font-size:12px}
 <div id="toast" class="hide"></div>
 
 <script src="config.js"></script>
+<script src="push-config.js"></script>
 <script>
 "use strict";
 var N = window.Native || null;
@@ -288,13 +289,15 @@ function showApp() {
   $('hCompany').textContent = S.company || 'Attendance';
   $('hUser').textContent = S.user.name + ' · ' + S.user.empId;
   drawNav(); go(homeTab());
+  // Notifications already allowed on this phone: keep its token registered for this employee.
+  if (pushSupported() && Notification.permission === 'granted') pushRegister(true).catch(function () { });
 }
 /** Sorts a list in place by employee name, A to Z (ignores capital letters). */
 function byName(list, get) {
   get = get || function (x) { return x.name; };
   return (list || []).sort(function (a, b) { return String(get(a) || '').localeCompare(String(get(b) || ''), undefined, { sensitivity: 'base', numeric: true }); });
 }
-function logout() { memClear(); setPref('homeCache', ''); M.data = null; lastReport = null; S.token = ''; S.user = null; setPref('session', ''); closeModal(); showLogin(); }
+function logout() { pushForget(); memClear(); setPref('homeCache', ''); M.data = null; lastReport = null; S.token = ''; S.user = null; setPref('session', ''); closeModal(); showLogin(); }
 $('lgBtn').onclick = function () {
   var id = $('lgId').value.trim(), pin = $('lgPin').value.trim();
   if (!id || !pin) return toast('Enter employee ID and PIN', true);
@@ -372,7 +375,7 @@ function syncUser(u) {
 }
 function loadHome() { swr('home').then(function (d) { S.home = d; syncUser(d.user); S.company = d.company; $('hCompany').textContent = d.company; if (S.tab === 'home') drawHome(); }, fail); }
 function drawHome() {
-  var h = S.home, r = h.record, html = '';
+  var h = S.home, r = h.record, html = pushCard();
   html += '<div class="card"><div class="row"><div class="grow"><div class="mut sm">' + esc(h.day) + '</div><div class="big">' + niceDate(h.date) + '</div></div>' +
     '<span class="tag ' + (h.dayType === 'Working day' ? '' : 'info') + '">' + esc(h.dayType) + '</span></div>' +
     (h.onLeave ? '<div class="sm mut" style="margin-top:6px">You are on approved ' + esc(h.onLeave) + ' today</div>' : '') + '</div>';
@@ -421,7 +424,7 @@ function drawHome() {
     }).join('') + '</div></div>';
   }
   html += '<div class="card row" id="slipCard" style="cursor:pointer"><div class="grow"><b>Salary slips</b><div class="mut sm">View and download as PDF</div></div><span class="tag info">Open</span></div>';
-  $('main').innerHTML = html;
+  $('main').innerHTML = html; bindPush();
   $('slipCard').onclick = openSlips;
 
   Array.prototype.forEach.call(document.querySelectorAll('.seg button'), function (b) { b.onclick = function () { S.mode = b.getAttribute('data-m'); drawHome(); }; });
@@ -860,13 +863,13 @@ function loadApprovals() {
     if (S.tab !== 'approve') return;
     var all = d.scope === 'all', mine = d.pending.filter(function (r) { return r.forMe; });
     var list = all && AP.show === 'mine' ? mine : d.pending;
-    var html = '<div class="card"><h3>Leave approvals</h3><div class="mut sm">' +
+    var html = pushCard() + '<div class="card"><h3>Leave approvals</h3><div class="mut sm">' +
       'Every leave needs 3 approvals in turn: HOD, then Director, then HR Manager. It is approved only after the HR Manager approves. ' +
       (all ? (d.role === 'director' ? 'As Director you approve at the second step.' : 'Admins only approve when an employee has no HOD, Director or HR Manager.') : (d.hr ? 'As HR Manager you give the final approval.' : '') + (d.hodOf && d.hodOf.length ? ' Requests from ' + esc(d.hodOf.join(', ')) + ' come to you first as HOD.' : '')) + '</div>' +
       (all ? '<div class="chips"><button data-s="mine" class="' + (AP.show === 'mine' ? 'on' : '') + '">Sent to me (' + mine.length + ')</button><button data-s="all" class="' + (AP.show === 'all' ? 'on' : '') + '">All pending (' + d.pending.length + ')</button></div>' : '') + '</div>';
     html += '<div class="card"><h3>Pending (' + list.length + ')</h3>' + (list.length ? '<div class="list">' + list.map(function (r) { return leaveItem(r, true); }).join('') + '</div>' : '<div class="empty">Nothing waiting for your decision</div>') + '</div>';
     if (d.recent.length) html += '<div class="card"><h3>Recently decided</h3><div class="list">' + d.recent.map(function (r) { return leaveItem(r, false); }).join('') + '</div></div>';
-    $('main').innerHTML = html;
+    $('main').innerHTML = html; bindPush();
     Array.prototype.forEach.call(document.querySelectorAll('[data-s]'), function (b) { b.onclick = function () { AP.show = b.getAttribute('data-s'); loadApprovals(); }; });
     Array.prototype.forEach.call(document.querySelectorAll('[data-dec]'), function (b) {
       b.onclick = function () { decideConfirm(b.getAttribute('data-id'), b.getAttribute('data-dec'), list, loadApprovals); };
@@ -1094,6 +1097,66 @@ function drawReport() {
     else if (navigator.clipboard) navigator.clipboard.writeText(csv).then(function () { toast('CSV copied'); });
   };
 }
+
+/* ---------- phone notifications (Firebase Cloud Messaging web push) ---------- */
+/* Android: Chrome. iPhone: only in the app added to the Home Screen (iOS 16.4 or later). */
+var PUSH = { msg: null };
+function pushSupported() {
+  return !N && !!window.PUSH_CONFIG && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && location.protocol === 'https:';
+}
+function loadScript(src) {
+  return new Promise(function (res, rej) {
+    var el = document.createElement('script'); el.src = src; el.onload = res;
+    el.onerror = function () { rej(new Error('Could not load ' + src + '. Check the internet connection.')); };
+    document.head.appendChild(el);
+  });
+}
+function pushMessaging() {
+  if (PUSH.msg) return Promise.resolve(PUSH.msg);
+  return loadScript('fb/firebase-app-compat.js').then(function () { return loadScript('fb/firebase-messaging-compat.js'); }).then(function () {
+    if (!firebase.apps.length) firebase.initializeApp(PUSH_CONFIG.firebase);
+    PUSH.msg = firebase.messaging();
+    // App open on screen: show the message as a toast and refresh the page it is about.
+    PUSH.msg.onMessage(function (p) {
+      var n = (p && p.notification) || {};
+      toast((n.title || 'New notification') + (n.body ? ': ' + String(n.body).split('\n')[0] : ''));
+      memClear();
+      if (S.tab === 'approve') loadApprovals(); else if (S.tab === 'leave') loadLeave();
+    });
+    return PUSH.msg;
+  });
+}
+function pushDevice() { return isAndroid() ? 'Android' : (/iPhone|iPad|iPod/.test(navigator.userAgent) ? 'iPhone' : 'Other'); }
+function pushRegister(quiet) {
+  return navigator.serviceWorker.register('sw.js').then(function () { return navigator.serviceWorker.ready; }).then(function (reg) {
+    return pushMessaging().then(function (m) { return m.getToken({ vapidKey: PUSH_CONFIG.vapidKey, serviceWorkerRegistration: reg }); });
+  }).then(function (token) {
+    if (!token) throw new Error('This phone did not give a notification token. Try again.');
+    var key = S.user.empId + '|' + token;
+    if (getPref('pushReg') === key) return;
+    return api('savePushToken', { token: token, device: pushDevice() }, quiet).then(function () { setPref('pushReg', key); });
+  });
+}
+function pushOn() {
+  Notification.requestPermission().then(function (p) {
+    if (p !== 'granted') throw new Error('Notifications are blocked. Allow them for this app in the phone settings, then try again.');
+    return pushRegister(false);
+  }).then(function () { toast('Leave notifications are on for this phone'); go(S.tab); }, fail);
+}
+/* On sign out, this phone stops getting that employee's notifications. */
+function pushForget() {
+  var key = getPref('pushReg') || '', token = key.slice(key.indexOf('|') + 1);
+  if (key && S.token) api('removePushToken', { token: token }, true).catch(function () { });
+  setPref('pushReg', '');
+}
+function pushCard() {
+  if (!S.user || !pushSupported() || isIosSafariTab()) return '';
+  if (Notification.permission === 'granted') return '';
+  if (Notification.permission === 'denied') return '<div class="card"><div class="mut sm">Leave notifications are blocked for this app. To get them, allow notifications for it in the phone settings.</div></div>';
+  return '<div class="card"><b>Leave notifications</b><div class="mut sm">Get a notification on this phone when a leave is waiting for your approval, and when your own leave is approved or rejected.</div>' +
+    '<button class="btn" id="pushBtn" style="margin-top:10px">Turn on notifications</button></div>';
+}
+function bindPush() { var b = $('pushBtn'); if (b) b.onclick = pushOn; }
 
 /* ---------- start ---------- */
 (function () {
