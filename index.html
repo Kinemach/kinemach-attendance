@@ -138,8 +138,9 @@ var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function getPref(k) { try { return N ? N.getPref(k) : (localStorage.getItem(k) || ''); } catch (e) { return ''; } }
 function setPref(k, v) { try { if (N) N.setPref(k, v); else localStorage.setItem(k, v); } catch (e) { } }
-/* Phone ID. Android uses the system ID. iPhone/web makes a random ID once and keeps it,
-   so the backend's one-phone-per-employee lock also works on iPhones. */
+/* Phone ID. The web app makes a random ID once and keeps it, so the backend's
+   one-phone-per-employee lock works on Android and iPhone. */
+function isAndroid() { return !N && /Android/i.test(navigator.userAgent); }
 function isIosSafariTab() {
   if (N) return false;
   var ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -149,9 +150,10 @@ function isIosSafariTab() {
 function deviceId() {
   if (N) return N.getDeviceId();
   var id = getPref('deviceId');
+  if (/^ios-/i.test(id)) { id = id.slice(4); setPref('deviceId', id); }
   if (!id) {
-    var r = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : (Date.now().toString(36) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2));
-    id = 'ios-' + r; setPref('deviceId', id);
+    id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : (Date.now().toString(36) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2));
+    setPref('deviceId', id);
   }
   return id;
 }
@@ -258,7 +260,9 @@ function getLocation() {
       clearTimeout(t);
       if (!best) return rej(new Error('Could not get your location. Allow location access for this app and try again.'));
       var c = best.coords;
-      if (c.accuracy > 1000) return rej(new Error('Your location is not precise. On iPhone: Settings > Privacy & Security > Location Services > Safari Websites > turn on Precise Location.'));
+      if (c.accuracy > 1000) return rej(new Error(isAndroid()
+        ? 'Your location is not precise. Long-press the app icon > App info > Permissions > Location > turn on "Use precise location".'
+        : 'Your location is not precise. On iPhone: Settings > Privacy & Security > Location Services > Safari Websites > turn on Precise Location.'));
       res({ lat: c.latitude, lng: c.longitude, acc: c.accuracy, mock: false });
     }
     var t = setTimeout(finish, 15000);
@@ -269,7 +273,9 @@ function getLocation() {
       if (best) return finish();
       done = true; clearTimeout(t); if (wid !== null) navigator.geolocation.clearWatch(wid);
       rej(new Error(e && e.code === 1
-        ? 'Location permission is off. On iPhone: Settings > Privacy & Security > Location Services > Safari Websites > While Using, then try again.'
+        ? (isAndroid()
+          ? 'Location permission is off. Tap the lock icon or open App info > Permissions > Location > Allow, then try again.'
+          : 'Location permission is off. On iPhone: Settings > Privacy & Security > Location Services > Safari Websites > While Using, then try again.')
         : 'Could not get your location. Turn on Location Services and try again.'));
     }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
   });
@@ -1093,7 +1099,7 @@ function drawReport() {
   if (S.token && S.user) showApp(); else showLogin();
 })();
 
-/* ---------- iPhone: offline shell + "Add to Home Screen" hint ---------- */
+/* ---------- offline shell + "Install this app" hint (iPhone and Android) ---------- */
 if (!N && 'serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(function () { });
 }
@@ -1104,6 +1110,17 @@ if (!N && 'serviceWorker' in navigator && location.protocol === 'https:') {
   d.innerHTML = '<b>Install this app</b>Tap the Share button <span style="font-size:17px">&#x2B06;&#xFE0E;</span> in Safari, then <b style="display:inline">Add to Home Screen</b>. Open it from the new icon from now on.';
   document.body.appendChild(d);
 })();
+/* Android (Chrome): offer the Install button the browser gives us. */
+window.addEventListener('beforeinstallprompt', function (ev) {
+  if (N) return;
+  ev.preventDefault();
+  if ($('a2hs')) return;
+  var d = document.createElement('div'); d.id = 'a2hs';
+  d.innerHTML = '<button id="a2hsNo">Later</button><button id="a2hsGo">Install</button><b>Install this app</b>Adds Kinemach Attendance to your home screen. Open it from the icon from now on.';
+  document.body.appendChild(d);
+  $('a2hsNo').onclick = function () { d.remove(); };
+  $('a2hsGo').onclick = function () { d.remove(); ev.prompt(); };
+});
 </script>
 </body>
 </html>
