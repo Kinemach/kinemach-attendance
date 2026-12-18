@@ -1550,7 +1550,8 @@ function drawLeaves(r) {
         { h: 'Days', v: function (x) { return parseFloat(x.days) || 0; }, html: function (x) { return esc(x.days); }, cls: 'r' },
         { h: 'Reason', v: function (x) { return x.reason; } },
         { h: 'Applied on', v: function (x) { return x.appliedOn; } }
-      ].concat(pending ? [{ h: 'Sent to', v: function (x) { return x.sentTo || ''; } }] : []).concat(pending ? [{ h: '', cls: 'act', html: function (x) { return '<button class="btn sm ghost" data-bal="' + esc(x.empId) + '">Balance</button><button class="btn green sm" data-ok="' + esc(x.id) + '">Approve</button><button class="btn red sm" data-no="' + esc(x.id) + '">Reject</button>'; } }]
+      ].concat([{ h: 'Approvals so far', v: function (x) { return x.approvals || ''; } }])
+      .concat(pending ? [{ h: 'Step', v: function (x) { return x.stage || ''; } }, { h: 'Waiting for', v: function (x) { return x.sentTo || ''; } }] : []).concat(pending ? [{ h: '', cls: 'act', html: function (x) { return '<button class="btn sm ghost" data-bal="' + esc(x.empId) + '">Balance</button><button class="btn green sm" data-ok="' + esc(x.id) + '">Approve</button><button class="btn red sm" data-no="' + esc(x.id) + '">Reject</button>'; } }]
         : [{ h: 'Status', v: function (x) { return x.status; }, html: function (x) { return statusTag(x.status); } }, { h: 'Decided by', v: function (x) { return x.decidedBy || ''; } },
           { h: '', cls: 'act', html: function (x) { return x.status === 'Approved' ? '<button class="btn ghost sm" data-ledit="' + esc(x.id) + '">Edit</button><button class="btn ghost sm" data-cancel="' + esc(x.id) + '" title="Cancel this leave; its days go back to the balance">Cancel</button>' : ''; } }]);
     };
@@ -1562,8 +1563,8 @@ function drawLeaves(r) {
     $('lvS').onchange = function () { UI.leaveStatus = this.value; drawLeaves(r); };
     $('lvAdd').onclick = function () { markLeave({}); };
     $('lvCsv').onclick = function () {
-      downloadCsv('Leave history', [['LeaveID', 'EmpID', 'Name', 'Department', 'Type', 'From', 'To', 'Days', 'Reason', 'Status', 'AppliedOn', 'DecidedBy']].concat(r.pending.concat(hist).map(function (x) {
-        return [x.id, x.empId, x.name, x.dept || '', x.type, dd(x.from), dd(x.to), x.days, x.reason, x.status, x.appliedOn, x.decidedBy];
+      downloadCsv('Leave history', [['LeaveID', 'EmpID', 'Name', 'Department', 'Type', 'From', 'To', 'Days', 'Reason', 'Status', 'AppliedOn', 'DecidedBy', 'Approvals']].concat(r.pending.concat(hist).map(function (x) {
+        return [x.id, x.empId, x.name, x.dept || '', x.type, dd(x.from), dd(x.to), x.days, x.reason, x.status, x.appliedOn, x.decidedBy, x.approvals || ''];
       })));
     };
     $('view').onclick = function (ev) {
@@ -1610,15 +1611,18 @@ function drawApprovals(r) {
   var pend = base.concat([
     { h: 'Balance left', v: function (x) { return x.balance && x.balance.remaining !== null ? x.balance.remaining : 9999; }, html: function (x) { return x.balance && x.balance.remaining !== null ? esc(x.balance.remaining) + (x.balance.pending ? ' <span class="mut sm">(' + x.balance.pending + ' pending)</span>' : '') : '<span class="mut">No limit</span>'; }, cls: 'r' },
     { h: 'Applied on', v: function (x) { return x.appliedOn; } },
-    { h: 'Sent to', v: function (x) { return x.sentTo || ''; } },
+    { h: 'Approvals so far', v: function (x) { return x.approvals || ''; } },
+    { h: 'Step', v: function (x) { return x.stage || ''; } },
+    { h: 'Waiting for', v: function (x) { return x.sentTo || ''; } },
     { h: '', cls: 'act', html: function (x) { return '<button class="btn green sm" data-ok="' + esc(x.id) + '">Approve</button><button class="btn red sm" data-no="' + esc(x.id) + '">Reject</button>'; } }
   ]);
   var done = base.concat([
     { h: 'Status', v: function (x) { return x.status; }, html: function (x) { return statusTag(x.status); } },
     { h: 'Decided by', v: function (x) { return x.decidedBy || ''; } },
-    { h: 'Decided on', v: function (x) { return x.decidedOn || ''; } }
+    { h: 'Decided on', v: function (x) { return x.decidedOn || ''; } },
+    { h: 'Approvals', v: function (x) { return x.approvals || ''; } }
   ]);
-  $('view').innerHTML = '<p class="mut" style="margin:0 0 10px">' + (all ? 'As ' + (r.role === 'admin' ? 'admin' : 'Director') + ' you can decide any request. Requests from HODs, and from departments without an HOD, are sent to the Director.' : 'Leave requests from ' + esc(r.hodOf.join(', ')) + ' come to you as HOD.') + '</p>' +
+  $('view').innerHTML = '<p class="mut" style="margin:0 0 10px">' + 'Every leave needs 3 approvals in turn: HOD, then Director, then HR Manager. It is approved only after the HR Manager approves. ' + (all ? 'As ' + (r.role === 'admin' ? 'admin' : 'Director') + ' you can ' + (r.role === 'admin' ? 'approve any step.' : 'approve at the HOD and Director steps.') : r.hr ? 'As HR Manager you give the final approval. ' : '') + (all || !r.hodOf.length ? '' : 'Leave requests from ' + esc(r.hodOf.join(', ')) + ' come to you first as HOD.') + '</p>' +
     (all ? '<div class="bar"><div class="f"><label>Show</label><select id="apS"><option value="mine">Sent to me (' + mine.length + ')</option><option value="all"' + (UI.apShow === 'all' ? ' selected' : '') + '>All pending (' + r.pending.length + ')</option></select></div></div>' : '') +
     '<div class="card"><h3>Waiting for your decision (' + list.length + ')</h3>' + table('apP', pend, list, 'Nothing waiting for your decision') + '</div>' +
     '<div class="card"><h3>Recently decided</h3><div class="bar"><div class="f"><label>Search</label><input id="apQ" value="' + esc(UI.leaveQ) + '" placeholder="Name, ID, department, type"></div></div>' + table('apH', done, hist, 'Nothing decided yet') + '</div>';
@@ -2316,7 +2320,7 @@ RENDER.employees = function () {
       { h: 'Name', v: function (e) { return e.name; }, html: function (e) { return '<a href="#" data-emp="' + esc(e.empId) + '">' + esc(e.name) + '</a>'; } },
       { h: 'Designation', v: function (e) { return e.designation || ''; } },
       { h: 'Department', v: function (e) { return e.dept; }, html: function (e) { return esc(e.dept) + ((e.hodOf || []).length ? ' <span class="tag ok" title="HOD of ' + esc(e.hodOf.join(', ')) + '">HOD</span>' : ''); } },
-      { h: 'Role', v: function (e) { return e.role; }, html: function (e) { return (e.role === 'admin' ? '<span class="tag info">admin</span>' : e.role === 'director' ? '<span class="tag info">director</span>' : 'employee') + (e.accountant ? ' <span class="tag ok">accountant</span>' : ''); } },
+      { h: 'Role', v: function (e) { return e.role; }, html: function (e) { return (e.role === 'admin' ? '<span class="tag info">admin</span>' : e.role === 'director' ? '<span class="tag info">director</span>' : 'employee') + (e.accountant ? ' <span class="tag ok">accountant</span>' : '') + (e.hr ? ' <span class="tag ok">HR manager</span>' : ''); } },
       { h: 'Active', v: function (e) { return e.active ? 'Y' : 'N'; }, html: function (e) { return e.active ? '<span class="tag ok">Active</span>' : '<span class="tag">Inactive</span>'; } },
       { h: 'Join date', v: function (e) { return e.join || ''; }, html: function (e) { return dd(e.join); } },
       { h: 'Shift', v: function (e) { return shiftText(e); } },
@@ -2363,7 +2367,8 @@ function editEmployee(e) {
       '<div><label>HOD of this department</label><select id="eHod"><option value="N">No</option><option value="Y"' + (isHod ? ' selected' : '') + '>Yes</option></select><div class="mut sm">Leave requests from the department go to the HOD.</div><div class="mut sm" id="eHodNote"></div></div>' : '') +
     '<div><label>Join date (optional)</label><input type="date" id="eJoin" value="' + esc(e.join || '') + '"></div>' +
     '<div><label>Role</label><select id="eRole"><option value="employee">Employee</option><option value="admin"' + (e.role === 'admin' ? ' selected' : '') + '>Admin</option>' + (hasOrg ? '<option value="director"' + (e.role === 'director' ? ' selected' : '') + '>Director (full admin access, decides any leave request)</option>' : '') + '</select></div>' +
-    (hasOrg ? '<div><label>Accountant</label><select id="eAcc"><option value="N">No</option><option value="Y"' + (e.accountant ? ' selected' : '') + '>Yes: enters salaries and makes salary slips</option></select></div>' : '') +
+    (hasOrg ? '<div><label>Accountant</label><select id="eAcc"><option value="N">No</option><option value="Y"' + (e.accountant ? ' selected' : '') + '>Yes: enters salaries and makes salary slips</option></select></div>' +
+      '<div><label>HR Manager</label><select id="eHr"><option value="N">No</option><option value="Y"' + (e.hr ? ' selected' : '') + '>Yes: gives the final (3rd) leave approval</option></select></div>' : '') +
     '<div><label>Status</label><select id="eAct"><option value="Y">Active</option><option value="N"' + (e.active ? '' : ' selected') + '>Inactive (left the company)</option></select></div></div>' +
     (hasShift ? '<div class="two"><div><label>Shift start</label><input type="time" id="eSs" value="' + esc(e.shiftStart || '') + '"></div><div><label>Shift end</label><input type="time" id="eSe" value="' + esc(e.shiftEnd || '') + '"></div></div>' +
       '<div class="hint">Late = check-in after shift start + ' + esc((S.data.settings || {}).LateGraceMinutes || 0) + ' grace minutes. Time beyond the shift length counts towards OT in the register.</div>' +
@@ -2378,7 +2383,7 @@ function editEmployee(e) {
     left: !isNew && e.phoneLocked ? '<button class="btn ghost" id="eReset">Reset phone lock</button>' : '',
     save: function () {
       var q = { isNew: isNew, empId: val('eId'), name: val('eName'), dept: val('eDept'), join: val('eJoin'), role: val('eRole'), active: val('eAct') === 'Y', pin: val('ePin') };
-      if (hasOrg) { q.designation = val('eDesig'); q.isHod = val('eHod') === 'Y'; q.accountant = val('eAcc') === 'Y'; }
+      if (hasOrg) { q.designation = val('eDesig'); q.isHod = val('eHod') === 'Y'; q.accountant = val('eAcc') === 'Y'; q.hr = val('eHr') === 'Y'; }
       if (hasHg) q.holidayGroup = val('eHg');
       if (hasNo) { q.empNo = val('eNo'); q.bioId = val('eBio'); }
       if (hasShift) {

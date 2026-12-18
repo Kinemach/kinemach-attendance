@@ -747,7 +747,8 @@ function loadLeave() {
     html += '<div class="card"><h3>My requests</h3>' + (d.requests.length ? '<div class="list">' + d.requests.map(function (r) {
       return '<div><div class="row"><div class="grow"><b>' + esc(r.type) + '</b> · ' + esc(r.days) + ' day(s)</div>' + tagFor(r.status) + '</div>' +
         '<div class="mut sm">' + shortDate(r.from) + (r.to !== r.from ? ' – ' + shortDate(r.to) : '') + ' · ' + esc(r.reason) + '</div>' +
-        (r.status === 'Pending' && r.sentTo ? '<div class="mut sm">Sent to ' + esc(r.sentTo) + '</div>' : '') +
+        (r.approvals ? '<div class="mut sm">Approvals: ' + esc(r.approvals) + '</div>' : '') +
+        (r.status === 'Pending' && r.sentTo ? '<div class="mut sm">Waiting for ' + esc(r.sentTo) + '</div>' : '') +
         (r.status !== 'Pending' && r.decidedBy ? '<div class="mut sm">' + esc(r.status) + ' by ' + esc(r.decidedBy) + '</div>' : '') +
         (r.status === 'Pending' ? '<button class="btn small ghost" data-cancel="' + esc(r.id) + '" style="margin-top:8px">Cancel request</button>' : '') + '</div>';
     }).join('') + '</div>' : '<div class="empty">No leave requests yet</div>') + '</div>';
@@ -849,7 +850,8 @@ function leaveItem(r, act) {
   return '<div><div class="row"><div class="grow"><b>' + esc(r.name) + '</b> <span class="mut sm">' + esc(r.empId) + '</span>' + (who ? '<div class="mut sm">' + who + '</div>' : '') + '</div>' + (act ? '' : tagFor(r.status)) + '</div>' +
     '<div class="sm">' + esc(r.type) + ' · ' + esc(r.days) + ' day(s) · ' + shortDate(r.from) + (r.to !== r.from ? ' – ' + shortDate(r.to) : '') + bal + '</div>' +
     '<div class="mut sm">' + esc(r.reason) + '</div>' +
-    (act && r.sentTo ? '<div class="mut sm">Sent to ' + esc(r.sentTo) + '</div>' : '') +
+    (r.approvals ? '<div class="mut sm">Approvals: ' + esc(r.approvals) + '</div>' : '') +
+    (act && r.sentTo ? '<div class="mut sm">Step: ' + esc(r.stage || '') + ' · waiting for ' + esc(r.sentTo) + '</div>' : '') +
     (!act && r.decidedBy ? '<div class="mut sm">' + esc(r.status) + ' by ' + esc(r.decidedBy) + (r.decidedOn ? ' · ' + esc(r.decidedOn) : '') + '</div>' : '') +
     (act ? '<div class="row" style="margin-top:8px"><button class="btn small" data-dec="Approved" data-id="' + esc(r.id) + '">Approve</button><button class="btn small red" data-dec="Rejected" data-id="' + esc(r.id) + '">Reject</button></div>' : '') + '</div>';
 }
@@ -859,7 +861,8 @@ function loadApprovals() {
     var all = d.scope === 'all', mine = d.pending.filter(function (r) { return r.forMe; });
     var list = all && AP.show === 'mine' ? mine : d.pending;
     var html = '<div class="card"><h3>Leave approvals</h3><div class="mut sm">' +
-      (all ? 'As Director you can decide any request. Requests from HODs, and from departments without an HOD, come to you.' : 'Requests from ' + esc(d.hodOf.join(', ')) + ' come to you as HOD.') + '</div>' +
+      'Every leave needs 3 approvals in turn: HOD, then Director, then HR Manager. It is approved only after the HR Manager approves. ' +
+      (all ? 'As ' + (d.role === 'admin' ? 'admin' : 'Director') + ' you can approve at the HOD and Director steps.' : (d.hr ? 'As HR Manager you give the final approval.' : '') + (d.hodOf && d.hodOf.length ? ' Requests from ' + esc(d.hodOf.join(', ')) + ' come to you first as HOD.' : '')) + '</div>' +
       (all ? '<div class="chips"><button data-s="mine" class="' + (AP.show === 'mine' ? 'on' : '') + '">Sent to me (' + mine.length + ')</button><button data-s="all" class="' + (AP.show === 'all' ? 'on' : '') + '">All pending (' + d.pending.length + ')</button></div>' : '') + '</div>';
     html += '<div class="card"><h3>Pending (' + list.length + ')</h3>' + (list.length ? '<div class="list">' + list.map(function (r) { return leaveItem(r, true); }).join('') + '</div>' : '<div class="empty">Nothing waiting for your decision</div>') + '</div>';
     if (d.recent.length) html += '<div class="card"><h3>Recently decided</h3><div class="list">' + d.recent.map(function (r) { return leaveItem(r, false); }).join('') + '</div></div>';
