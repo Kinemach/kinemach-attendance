@@ -464,7 +464,8 @@ function mark(action, data) {
 function balanceHtml(list) {
   if (!list.length) return '<div class="empty">No leave types set up</div>';
   return '<div class="list">' + list.map(function (b) {
-    var right = b.remaining === null ? '<span class="mut sm">' + b.used + ' used</span>' : '<b>' + b.remaining + '</b><span class="mut sm"> / ' + b.perYear + ' left</span>';
+    var total = b.defaultPerYear > 0 ? b.defaultPerYear : b.perYear;
+    var right = b.remaining === null ? '<span class="mut sm">' + b.used + ' used</span>' : '<b>' + b.remaining + ' / ' + total + '</b>';
     return '<div class="row"><div class="grow">' + esc(b.type) + (b.pending ? '<div class="mut sm">' + b.pending + ' day(s) pending approval</div>' : '') + '</div><div>' + right + '</div></div>';
   }).join('') + '</div>';
 }
