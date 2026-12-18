@@ -220,7 +220,7 @@ table.rp-tbl tr:nth-child(even) td{background:#f1f3f6}
       <details id="lgAdv"><summary>Connection settings</summary>
         <label>Google Apps Script web app URL (ends with /exec)</label>
         <input id="lgUrl" placeholder="https://script.google.com/macros/s/.../exec">
-        <div class="hint">The same URL that is in config.js. Asked only once on this PC.</div>
+        <div class="hint">Filled in already. Change it only if the backend address changes; your change is remembered on this PC. <a href="#" id="lgUrlReset">Use the built-in address</a></div>
       </details>
       <button class="btn wide" id="lgBtn">Sign in</button>
       <div class="err" id="lgErr"></div>
@@ -248,7 +248,7 @@ table.rp-tbl tr:nth-child(even) td{background:#f1f3f6}
 <div id="busy" class="hide"></div>
 
 <script src="../config.js"></script>
-<script>window.DEFAULT_BACKEND_URL = window.BACKEND_URL;</script>
+<script>window.DEFAULT_BACKEND_URL = window.BACKEND_URL || 'https://script.google.com/macros/s/AKfycbxLM4vFyEBQVEA7KDYGV9rX4-9qPAzpDHImaiYJrWvrYhb6EHdeQ_jfetwkWiv7y8p8Sw/exec';</script>
 <script>
 'use strict';
 /* ------------------------------------------------------------ basics */
@@ -619,6 +619,7 @@ function confirmBox(title, text, okText, fn) {
 /* ------------------------------------------------------------ login */
 function showLogin() {
   $('app').classList.add('hide'); $('login').classList.remove('hide');
+  if (!S.url) S.url = window.DEFAULT_BACKEND_URL || '';
   $('lgUrl').value = S.url; $('lgAdv').open = !S.url;
   (S.url ? $('lgId') : $('lgUrl')).focus();
 }
@@ -637,6 +638,7 @@ $('lgForm').onsubmit = function (ev) {
     startApp();
   }).catch(function (e) { $('lgErr').textContent = e.message; }).then(function () { $('lgBtn').disabled = false; });
 };
+$('lgUrlReset') && ($('lgUrlReset').onclick = function (ev) { ev.preventDefault(); $('lgUrl').value = window.DEFAULT_BACKEND_URL || ''; });
 function signOut() {
   rcClear();
   S.token = ''; S.user = null; S.data = null;
@@ -3328,7 +3330,7 @@ function rpReport(res, group, recent) {
 
 /* ------------------------------------------------------------ start */
 (function init() {
-  S.url = store.get('url'); S.token = store.get('token'); S.company = store.get('company');
+  S.url = store.get('url') || window.DEFAULT_BACKEND_URL || ''; S.token = store.get('token'); S.company = store.get('company');
   if (S.company) $('lgCompany').textContent = S.company;
   try { S.user = JSON.parse(store.get('user') || 'null'); } catch (e) { S.user = null; }
   if (S.url && S.token && S.user) startApp(); else showLogin();
