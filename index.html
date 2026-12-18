@@ -283,6 +283,11 @@ function showApp() {
   $('hUser').textContent = S.user.name + ' · ' + S.user.empId;
   drawNav(); go(homeTab());
 }
+/** Sorts a list in place by employee name, A to Z (ignores capital letters). */
+function byName(list, get) {
+  get = get || function (x) { return x.name; };
+  return (list || []).sort(function (a, b) { return String(get(a) || '').localeCompare(String(get(b) || ''), undefined, { sensitivity: 'base', numeric: true }); });
+}
 function logout() { memClear(); setPref('homeCache', ''); M.data = null; lastReport = null; S.token = ''; S.user = null; setPref('session', ''); closeModal(); showLogin(); }
 $('lgBtn').onclick = function () {
   var id = $('lgId').value.trim(), pin = $('lgPin').value.trim();
@@ -791,7 +796,7 @@ function adminToday(date) {
     var filters = ['All', 'Present', 'Not marked', 'Leave', 'Late', 'On site', 'Checked out'];
     if (filters.indexOf(S.filter) < 0) S.filter = 'All';
     var present = function (r) { return r.state === 'In' || r.state === 'Checked out'; };
-    var rows = d.rows.filter(function (r) {
+    var rows = byName(d.rows.slice()).filter(function (r) {
       if (S.filter === 'Present') return present(r);
       if (S.filter === 'Not marked') return r.state === 'Not marked' || r.state === 'Absent';
       if (S.filter === 'Leave') return r.state === 'Leave';
@@ -905,7 +910,7 @@ var DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 
 function adminManage(reload) {
   if (!$('adminBody')) return;
   if (M.data && reload !== true) return drawManage();
-  api('adminData').then(function (d) { M.data = d; if ($('adminBody') && S.adminTab === 'manage') drawManage(); }, fail);
+  api('adminData').then(function (d) { byName(d.employees); M.data = d; if ($('adminBody') && S.adminTab === 'manage') drawManage(); }, fail);
 }
 function manageDo(action, data) {
   api(action, data).then(function (x) { closeModal(); toast(x.message); adminManage(true); }, fail);

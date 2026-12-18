@@ -575,6 +575,11 @@ document.addEventListener('click', function (ev) {
   var i = +th.dataset.i; T.sort = T.sort && T.sort.i === i ? { i: i, dir: -T.sort.dir } : { i: i, dir: 1 };
   w.innerHTML = tableInner(w.id);
 });
+/** Sorts a list in place by employee name, A to Z (ignores capital letters). */
+function byName(list, get) {
+  get = get || function (x) { return x.name; };
+  return (list || []).sort(function (a, b) { return String(get(a) || '').localeCompare(String(get(b) || ''), undefined, { sensitivity: 'base', numeric: true }); });
+}
 function matches(q, parts) { q = q.trim().toLowerCase(); return !q || parts.join(' ').toLowerCase().indexOf(q) >= 0; }
 
 /* ------------------------------------------------------------ modal */
@@ -699,7 +704,7 @@ function loadData() {
   }
   var data = api('adminData').catch(function (e) { if (isOld(e)) return oldData(); throw e; });
   return Promise.all([data, api('adminLeaves').catch(function () { return null; })]).then(function (r) {
-    S.data = r[0]; S.sheetUrl = r[0].sheetUrl || S.sheetUrl;
+    S.data = r[0]; byName(S.data.employees); S.sheetUrl = r[0].sheetUrl || S.sheetUrl;
     S.pending = r[1] ? r[1].pending.length : 0; drawNav(); migratePrefs();
     return S.data;
   });
@@ -998,6 +1003,7 @@ RENDER.today = function () {
   return api('adminToday', { date: d }).then(function (r) { UI.date = r.date; S.cache = r; drawToday(r); });
 };
 function drawToday(r) {
+  byName(r.rows);
   {
     var c = r.counts, absentLabel = r.date === r.today ? 'Not marked' : 'Absent';
     var tiles = [['all', c.total, 'Employees'], ['present', c.present, 'Present'], ['late', c.late, 'Late'], ['site', c.onSite, 'On site'],
@@ -1745,7 +1751,7 @@ RENDER.balances = function () {
 };
 function drawBalances(all, types) {
   {
-    var list = all.filter(Boolean).filter(function (r) { return matches(UI.q, [r.employee.empId, r.employee.name, r.employee.dept]); });
+    var list = byName(all.filter(Boolean).filter(function (r) { return matches(UI.q, [r.employee.empId, r.employee.name, r.employee.dept]); }), function (r) { return r.employee.name; });
     var cols = [
       { h: 'Emp ID', v: function (r) { return r.employee.empId; } },
       { h: 'Name', v: function (r) { return r.employee.name; } },
@@ -1781,6 +1787,7 @@ RENDER.report = function () {
   $('mpGo').onclick = function () { UI.month = val('mpM'); RENDER.report(); };
   return api('adminReport', { month: m }).then(function (r) {
     UI.month = r.month;
+    var ni = r.head.indexOf('Name'); if (ni >= 0) byName(r.rows, function (row) { return row[ni]; });
     var cols = r.head.map(function (h, i) { return { h: h, cls: i > 2 ? 'r' : '', v: function (row) { return i > 2 ? +row[i] : row[i]; }, html: function (row) { return esc(row[i]); } }; });
     var tot = r.head.map(function (h, i) { return i < 3 ? (i === 1 ? 'Total' : '') : Math.round(r.rows.reduce(function (s, row) { return s + (+row[i] || 0); }, 0) * 10) / 10; });
     $('mpOut').innerHTML = '<h3 style="margin:0 0 4px">' + esc((S.company || '') + ' · Attendance report ' + monthName(r.month)) + '</h3><p class="mut" style="margin:0 0 12px">' + (r.partial ? 'Month not over yet: counts up to today. ' : '') + 'Generated ' + esc(r.generatedOn) + '. Also saved in the sheet as tab "Report ' + r.month + '".</p>' +
@@ -2071,6 +2078,7 @@ RENDER.salary = function (keepSel) {
   }).catch(function (e) { $('saOut').innerHTML = '<div class="note">' + esc(e.message) + '</div>'; });
 };
 function salDraw() {
+  byName(SAL.data.employees);
   var d = SAL.data, list = d.employees.filter(function (e) { return matches(UI.q, [e.empId, e.name, e.dept, e.designation || '']); });
   var made = d.employees.filter(function (e) { return e.slip; }), pub = made.filter(function (e) { return e.slip.status === 'Published'; });
   var noSal = d.employees.filter(function (e) { return !e.structure && !e.slip; });
