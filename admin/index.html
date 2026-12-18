@@ -1684,7 +1684,7 @@ function markLeave(o) {
     api('adminBalances', { empId: id }).then(function (r) {
       if (val('mlE') !== id || val('mlT') !== ty) return;
       var b = r.balance.filter(function (x) { return x.type === ty; })[0];
-      if (b) $('mlBal').textContent = ty + ' in ' + r.year + ': ' + (b.remaining === null ? 'no limit' : b.remaining + ' day(s) left') + ' (used ' + b.used + (b.pending ? ', ' + b.pending + ' pending' : '') + (L ? ', including this leave' : '') + ').';
+      if (b) $('mlBal').textContent = ty + ' in ' + r.year + ': ' + (b.remaining === null ? 'no limit' : b.remaining + ' / ' + balTotal(b) + ' day(s) left') + ' (used ' + b.used + (b.pending ? ', ' + b.pending + ' pending' : '') + (L ? ', including this leave' : '') + ').';
     }).catch(function () {});
   };
   $('mlE').onchange = showBal; $('mlT').onchange = showBal;
@@ -1730,12 +1730,14 @@ function editLeaveOn(empId, date, back) {
 }
 
 /* ------------------------------------------------------------ leave balances */
+// Total shown as "remaining / total": the leave type's days per year (12 for Casual), or the employee's own figure for a type with no standard.
+function balTotal(b) { return b.defaultPerYear > 0 ? b.defaultPerYear : b.perYear; }
 function editBalances(empId) {
   return api('adminBalances', { empId: empId }).then(function (r) {
     var html = '<p class="mut sm">' + r.year + ' · Enter the days this employee has <b>left</b> for each type. Leave a box empty to go back to the default days per year.</p>' +
-      '<table class="t"><thead><tr><th>Type</th><th class="r">Allowed</th><th class="r">Used</th><th class="r">Pending</th><th>Remaining</th></tr></thead><tbody>' +
+      '<table class="t"><thead><tr><th>Type</th><th class="r">Total</th><th class="r">Used</th><th class="r">Pending</th><th>Remaining</th></tr></thead><tbody>' +
       r.balance.map(function (b, i) {
-        return '<tr><td>' + esc(b.type) + (b.custom ? ' <span class="tag info">custom</span>' : '') + '</td><td class="r">' + (b.remaining === null ? 'No limit' : b.perYear) + '</td><td class="r">' + b.used + '</td><td class="r">' + b.pending + '</td>' +
+        return '<tr><td>' + esc(b.type) + (b.custom ? ' <span class="tag info">custom</span>' : '') + '</td><td class="r">' + (b.remaining === null ? 'No limit' : balTotal(b)) + '</td><td class="r">' + b.used + '</td><td class="r">' + b.pending + '</td>' +
           '<td><input style="width:110px" data-type="' + esc(b.type) + '" value="' + (b.custom ? b.remaining : '') + '" placeholder="' + (b.remaining === null ? 'No limit' : b.remaining + ' (default)') + '"></td></tr>';
       }).join('') + '</tbody></table>';
     modal('Leave balance: ' + r.employee.name, html, {
@@ -1767,7 +1769,7 @@ function drawBalances(all, types) {
       return {
         h: t.type + ' left', cls: 'r',
         v: function (r) { var b = get(r); return b && b.remaining !== null ? b.remaining : 9999; },
-        html: function (r) { var b = get(r); if (!b) return ''; if (b.remaining === null) return '<span class="mut">' + b.used + ' used</span>'; return '<b' + (b.remaining <= 0 ? ' style="color:var(--bad)"' : '') + '>' + b.remaining + '</b> <span class="mut sm">/ ' + b.perYear + (b.pending ? ', ' + b.pending + ' pending' : '') + '</span>'; }
+        html: function (r) { var b = get(r); if (!b) return ''; if (b.remaining === null) return '<span class="mut">' + b.used + ' used</span>'; return '<b' + (b.remaining <= 0 ? ' style="color:var(--bad)"' : '') + '>' + b.remaining + ' / ' + balTotal(b) + '</b>' + (b.pending ? ' <span class="mut sm">' + b.pending + ' pending</span>' : ''); }
       };
     })).concat([{ h: '', cls: 'act', html: function (r) { return '<button class="btn ghost sm" data-edit="' + esc(r.employee.empId) + '">Edit</button>'; } }]);
     $('view').innerHTML = '<div class="bar"><div class="f"><label>Search</label><input id="bQ" value="' + esc(UI.q) + '" placeholder="Name, ID, dept"></div><span class="sp"></span><button class="btn ghost" id="bCsv">Export Excel</button></div>' +
