@@ -1,6 +1,12 @@
 // Keeps the app screens on the phone so it opens fast. Attendance data always comes live from the server.
-var CACHE = 'kinemach-attendance-v1';
-var FILES = ['./', 'index.html', 'config.js', 'logo.png', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+// Leave notifications: Firebase Cloud Messaging shows them when the app is closed.
+try {
+  importScripts('push-config.js', 'fb/firebase-app-compat.js', 'fb/firebase-messaging-compat.js');
+  firebase.initializeApp(PUSH_CONFIG.firebase);
+  firebase.messaging();
+} catch (e) { }
+var CACHE = 'kinemach-attendance-v2';
+var FILES = ['./', 'index.html', 'config.js', 'logo.png', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'push-config.js'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); }).then(function () { return self.skipWaiting(); }));
 });
