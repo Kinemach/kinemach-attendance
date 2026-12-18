@@ -862,7 +862,7 @@ function loadApprovals() {
     var list = all && AP.show === 'mine' ? mine : d.pending;
     var html = '<div class="card"><h3>Leave approvals</h3><div class="mut sm">' +
       'Every leave needs 3 approvals in turn: HOD, then Director, then HR Manager. It is approved only after the HR Manager approves. ' +
-      (all ? 'As ' + (d.role === 'admin' ? 'admin' : 'Director') + ' you can approve at the HOD and Director steps.' : (d.hr ? 'As HR Manager you give the final approval.' : '') + (d.hodOf && d.hodOf.length ? ' Requests from ' + esc(d.hodOf.join(', ')) + ' come to you first as HOD.' : '')) + '</div>' +
+      (all ? (d.role === 'director' ? 'As Director you approve at the second step.' : 'Admins only approve when an employee has no HOD, Director or HR Manager.') : (d.hr ? 'As HR Manager you give the final approval.' : '') + (d.hodOf && d.hodOf.length ? ' Requests from ' + esc(d.hodOf.join(', ')) + ' come to you first as HOD.' : '')) + '</div>' +
       (all ? '<div class="chips"><button data-s="mine" class="' + (AP.show === 'mine' ? 'on' : '') + '">Sent to me (' + mine.length + ')</button><button data-s="all" class="' + (AP.show === 'all' ? 'on' : '') + '">All pending (' + d.pending.length + ')</button></div>' : '') + '</div>';
     html += '<div class="card"><h3>Pending (' + list.length + ')</h3>' + (list.length ? '<div class="list">' + list.map(function (r) { return leaveItem(r, true); }).join('') + '</div>' : '<div class="empty">Nothing waiting for your decision</div>') + '</div>';
     if (d.recent.length) html += '<div class="card"><h3>Recently decided</h3><div class="list">' + d.recent.map(function (r) { return leaveItem(r, false); }).join('') + '</div></div>';
