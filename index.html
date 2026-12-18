@@ -1134,7 +1134,7 @@ function pushRegister(quiet) {
     if (!token) throw new Error('This phone did not give a notification token. Try again.');
     var key = S.user.empId + '|' + token;
     if (getPref('pushReg') === key) return;
-    return api('savePushToken', { token: token, device: pushDevice() }, quiet).then(function () { setPref('pushReg', key); });
+    return api('savePushToken', { pushToken: token, device: pushDevice() }, quiet).then(function () { setPref('pushReg', key); });
   });
 }
 function pushOn() {
@@ -1146,7 +1146,7 @@ function pushOn() {
 /* On sign out, this phone stops getting that employee's notifications. */
 function pushForget() {
   var key = getPref('pushReg') || '', token = key.slice(key.indexOf('|') + 1);
-  if (key && S.token) api('removePushToken', { token: token }, true).catch(function () { });
+  if (key && S.token) api('removePushToken', { pushToken: token }, true).catch(function () { });
   setPref('pushReg', '');
 }
 function pushCard() {
