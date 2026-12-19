@@ -223,7 +223,7 @@ function fail(e) { toast(e.message || String(e), true); }
    Copies are kept on the phone (per employee, for today only), so even a fresh start of the app
    shows the screen at once instead of waiting for Google.
    Returns a then-able whose success callback may run twice (cached copy, then fresh data). */
-var MEM = {}, GEN = 0;
+var MEM = {}, GEN = 0, SWR_NO_HIT = false;   // SWR_NO_HIT: skip drawing the saved copy (quiet re-check)
 function memKey(action, data) { return 'swr1|' + (S.user ? S.user.empId : '') + '|' + localDay() + '|' + action + '|' + JSON.stringify(data || {}); }
 function localDay() { var d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
 function memGet(key) {
@@ -246,7 +246,7 @@ function memClear() {
 function swr(action, data) {
   return { then: function (ok, bad) {
     var key = memKey(action, data), hit = memGet(key), hitJs = '', gen = GEN;
-    if (hit) { hitJs = JSON.stringify(hit); ok(hit); }
+    if (hit) { hitJs = JSON.stringify(hit); if (!SWR_NO_HIT) ok(hit); }
     return api(action, data, !!hit).then(function (d) {
       var js = JSON.stringify(d);
       if (gen === GEN) memPut(key, d);
@@ -364,18 +364,37 @@ function go(tab) {
   ({ home: loadHome, history: loadHistory, leave: loadLeave, holidays: loadHolidays, admin: loadAdmin, approve: loadApprovals })[tab]();
 }
 /* Refresh: drop the saved screen copies and load the page again from the server, keeping the chosen month/date.
-   Tap the button in the top bar, or pull the page down from the top. */
-function refreshPage() {
-  if (!S.user || $('modal').className !== 'hide' || $('busy').className !== 'hide') return;
-  memClear();
+   Tap the button in the top bar, or pull the page down from the top.
+   It also asks the NAS to read the biometric machine now; the NAS checks for such requests every few seconds,
+   so the page quietly checks again after about 25 and 50 seconds and redraws if new punches came in. */
+var refreshSeq = 0;
+function reloadView(again) {
+  if (again) { SWR_NO_HIT = true; try { reloadView(false); } finally { SWR_NO_HIT = false; } return; }
   var t = S.tab;
   if (t === 'history' && $('hMonth')) return loadHistory($('hMonth').value);
   if (t === 'admin') {
     if (S.adminTab === 'today' && $('aDate')) return adminToday($('aDate').value);
-    if (S.adminTab === 'report' && lastReport && $('rBtn')) return $('rBtn').click();
+    if (S.adminTab === 'report') { if (lastReport && $('rBtn')) $('rBtn').click(); return; }
     return loadAdmin();
   }
   ({ home: loadHome, leave: loadLeave, holidays: loadHolidays, approve: loadApprovals })[t]();
+}
+function refreshPage() {
+  if (!S.user || $('modal').className !== 'hide' || $('busy').className !== 'hide') return;
+  api('bioSyncNow', {}, true).catch(function () { });
+  memClear();
+  reloadView(false);
+  var seq = ++refreshSeq, tab = S.tab, sub = S.adminTab;
+  // Only screens that show punches are checked again.
+  if (!(tab === 'home' || tab === 'history' || (tab === 'admin' && sub === 'today'))) return;
+  [25000, 50000].forEach(function (ms) {
+    setTimeout(function () {
+      if (seq !== refreshSeq || S.tab !== tab || S.adminTab !== sub || !S.user || document.hidden) return;
+      if ($('modal').className !== 'hide' || $('busy').className !== 'hide') return;
+      if (document.activeElement && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
+      reloadView(true);
+    }, ms);
+  });
 }
 $('refreshBtn').onclick = refreshPage;
 (function () {
