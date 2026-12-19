@@ -236,7 +236,6 @@ table.rp-tbl tr:nth-child(even) td{background:#f1f3f6}
   </aside>
   <div class="main">
     <div class="top"><h2 id="title"></h2><span id="topActions"></span>
-      <button class="btn hide" id="syncNow" title="Read the biometric machines now and send new punches">Sync now</button>
       <button class="btn ghost" id="openSheet" title="Open the Google Sheet in your browser">Open Google Sheet</button>
       <button class="btn ghost" id="refresh" title="Reload (F5)">Refresh</button></div>
     <div id="view"></div>
@@ -675,7 +674,6 @@ function drawNav() {
 }
 $('nav').onclick = function (ev) { var b = ev.target.closest('button[data-v]'); if (b) go(b.dataset.v); };
 $('refresh').onclick = function () { reload(true); };
-$('syncNow').onclick = syncNow;
 $('openSheet').onclick = function () { if (S.sheetUrl) window.open(S.sheetUrl, '_blank'); else toast('Update the backend (Code.gs) to enable this button, or open the sheet from Google Drive.', true); };
 
 function startApp() {
@@ -684,7 +682,6 @@ function startApp() {
   $('sbUser').textContent = S.user.name + ' (' + S.user.empId + ')';
   document.title = (S.company ? S.company + ' - ' : '') + 'Attendance Admin';
   $('openSheet').classList.toggle('hide', limited());
-  syncBtn(); if (agentOn() && !limited()) agentStatus().then(function (st) { if (st && st.busy) watchSync(); });
   if (limited()) { var vs = views(); if (!vs.some(function (g) { return g[1].some(function (x) { return x[0] === S.view; }); })) S.view = vs.length ? vs[0][1][0][0] : 'approvals'; } else if (S.view === 'approvals' && S.user.role !== 'director') S.view = 'leaves';
   loadData().then(function () { go(S.view); warmUp(); }).catch(function (e) { $('view').innerHTML = '<div class="note">' + esc(e.message) + '</div>'; });
 }
@@ -746,181 +743,7 @@ function mapLink(lat, lng) { return lat && lng ? '<a href="https://www.google.co
 var RENDER = {};
 var UI = { salMonth: '', rateFrom: '', rateTo: '', rateGroup: '', rateView: '', date: '', month: '', filter: 'all', q: '', recFrom: '', recTo: '', recEmp: '', leaveQ: '', leaveStatus: '', regTimes: false, empInactive: false, holYear: '' };
 
-/* ------------------------------------------------------------ Biometric sync
-   The PC install runs a small background service (sync/bio_sync.py --agent) on 127.0.0.1.
-   It writes admin/agent.js with its port and key, so only this app can use it.
-   Sync now, machine status and the machine list come from it; the cards below them come
-   from the Google sheet (bioStatus). On the web admin (no agent.js) only the sheet part shows. */
-var AG = { st: null, err: '', timer: null, wasBusy: false, showSignin: false };
-function agentOn() { return false; }  // since 2026-12-17 the NAS syncs; PCs no longer run the sync service
-function agent(action, data) {
-  if (!agentOn()) return Promise.reject(new Error('Sync now and machine settings are only in the admin app installed on a PC (Kinemach-Attendance-PC-Setup.exe).'));
-  var body = JSON.stringify(Object.assign({ action: action, key: window.KM_AGENT.key }, data || {}));
-  return fetch('http://127.0.0.1:' + (window.KM_AGENT.port || 47474) + '/', { method: 'POST', body: body })
-    .then(function (r) { return r.json(); }, function () {
-      var e = new Error('The biometric sync service on this PC is not running. Windows starts it within 5 minutes; if it stays off, run Kinemach-Attendance-PC-Setup.exe again. (If the browser asked to allow access to devices on your network, click Allow.)');
-      e.down = true; throw e;
-    })
-    .then(function (j) { if (!j.ok) throw new Error(j.error || 'Something went wrong'); return j.data; });
-}
-function agentStatus() {
-  return agent('status').then(function (st) { AG.st = st; AG.err = ''; syncBtn(); return st; }, function (e) { AG.st = null; AG.err = e.message; syncBtn(); return null; });
-}
-function syncBtn() {
-  var b = $('syncNow'); if (!b) return;
-  b.classList.toggle('hide', !agentOn() || limited());
-  var busyNow = !!(AG.st && AG.st.busy);
-  b.disabled = busyNow; b.textContent = busyNow ? 'Syncing…' : 'Sync now';
-}
-function syncNow() {
-  return agent('sync').then(function (d) {
-    AG.st = d.status; toast(d.started ? 'Sync started: reading the biometric machine…' : 'A sync is already running.');
-    syncBtn(); drawPc(); watchSync();
-  }).catch(function (e) { toast(e.message, true); });
-}
-/** Polls the service while a sync runs, then shows the result and refreshes the page. */
-function watchSync() {
-  clearTimeout(AG.timer);
-  if (!AG.st || !AG.st.busy) return;
-  AG.wasBusy = true;
-  AG.timer = setTimeout(function () {
-    agentStatus().then(function (st) {
-      drawPc();
-      if (st && st.busy) return watchSync();
-      AG.wasBusy = false;
-      var lr = st && st.lastRun;
-      if (lr) toast(lr.ok ? 'Sync finished: ' + lr.message : (lr.partial ? 'Sync finished, but ' : 'Sync failed: ') + lr.message, !lr.ok);
-      if (S.token && ['biometric', 'today', 'records', 'register'].indexOf(S.view) >= 0) reload();
-    });
-  }, 2000);
-}
-function agoIso(s) { return agoText(String(s || '').slice(0, 19)); }
-function connTag(d) {
-  if (!d.checked) return '<span class="tag">Not checked yet</span>';
-  return (d.ok ? '<span class="tag ok">Connected</span>' : '<span class="tag bad">Not reachable</span>') +
-    ' <span class="muted sm">' + esc(agoIso(d.checked).text) + '</span>';
-}
-function drawPc() {
-  var box = $('bioPc'); if (!box) return;
-  if (!agentOn()) { box.innerHTML = ''; return; }
-  var st = AG.st;
-  if (!st) {
-    box.innerHTML = '<div class="card"><h3>Biometric machines (this PC) <span class="tag bad">Sync service not running</span></h3>' +
-      '<div class="note" style="margin:0 0 10px">' + esc(AG.err) + '</div><button class="btn ghost" id="pcRetry">Try again</button></div>';
-    $('pcRetry').onclick = function () { agentStatus().then(drawPc); };
-    return;
-  }
-  var lr = st.lastRun, line;
-  if (st.busy) line = '<span class="tag info">Syncing</span> ' + esc(st.phase || 'Working…');
-  else if (lr) line = (lr.ok ? '<span class="tag ok">Last sync OK</span> ' : lr.partial ? '<span class="tag warn">Last sync: some machines not reached</span> ' : '<span class="tag bad">Last sync failed</span> ') +
-    esc(ddt(lr.time)) + ' <span class="muted">(' + esc(agoIso(lr.time).text) + ')</span> · ' + esc(lr.message);
-  else line = '<span class="muted">No sync from this PC since the service started.</span>';
-  var signin = '';
-  if (!st.configured || AG.showSignin) {
-    signin = '<div class="card" style="background:var(--pl)"><b>' + (st.configured ? 'Change the sync sign-in' : 'Turn on the sync on this PC') + '</b>' +
-      '<p class="muted sm" style="margin:4px 0 10px">The sync signs in to the attendance sheet with an admin ID and PIN, and then runs every 5 minutes while this PC is on, even when this app is closed.</p>' +
-      '<div class="bar"><div class="f"><label>Admin ID</label><input id="pcId" value="' + esc(st.adminId || (S.user && S.user.empId) || '') + '"></div>' +
-      '<div class="f"><label>PIN</label><input id="pcPin" type="password" autocomplete="off"></div>' +
-      '<button class="btn" id="pcSign">' + (st.configured ? 'Save' : 'Turn on sync') + '</button>' +
-      (st.configured ? '<button class="btn ghost" id="pcSignX">Cancel</button>' : '') + '</div><div class="err" id="pcErr"></div></div>';
-  }
-  var rows = (st.devices || []).map(function (d) {
-    var why = d.ok === false && d.error ? String(d.error).replace(/^.*: /, '') : '';
-    return '<tr><td><b>' + esc(d.name) + '</b>' + (d.importAll ? ' <span class="tag info" title="The first sync sends all punches stored in this machine">first sync: all punches</span>' : '') +
-      (d.serial ? '<div class="muted sm">' + esc(d.serial + (d.firmware ? ' · ' + d.firmware : '')) + '</div>' : '') + '</td>' +
-      '<td>' + esc(d.ip) + (d.port !== 4370 ? ':' + esc(d.port) : '') + '</td>' +
-      '<td title="' + esc(d.error || '') + '">' + connTag(d) + (why ? '<div class="hint">' + esc(why) + '</div>' : '') + '</td>' +
-      '<td class="r">' + esc(d.users === undefined ? '' : d.users) + '</td><td class="r">' + esc(d.records === undefined ? '' : d.records) + '</td>' +
-      '<td>' + esc(d.clock ? ddt(String(d.clock).slice(0, 19)) : '') + '</td><td>' + esc(d.newest ? ddt(d.newest) : '') + '</td>' +
-      '<td class="nowrap r"><button class="btn ghost sm" data-mcchk="' + esc(d.key) + '">Check</button> <button class="btn ghost sm" data-mcedit="' + esc(d.key) + '">Edit</button> <button class="btn ghost sm" data-mcdel="' + esc(d.key) + '" title="Remove">×</button></td></tr>';
-  }).join('');
-  box.innerHTML = '<div class="card"><h3>Biometric machines (this PC: ' + esc(st.pc) + ')</h3>' + signin +
-    '<div class="bar"><button class="btn" id="pcSync"' + (st.busy || !st.configured || !(st.devices || []).length ? ' disabled' : '') + '>' + (st.busy ? 'Syncing…' : 'Sync now') + '</button>' +
-    '<button class="btn ghost" id="pcCheck"' + ((st.devices || []).length ? '' : ' disabled') + '>Check connection</button>' +
-    '<button class="btn ghost" id="pcAdd">+ Add machine</button><span class="sp"></span>' +
-    '<button class="btn ghost" id="pcResend"' + (st.busy || !st.configured ? ' disabled' : '') + '>Send again from a date</button>' +
-    '<button class="btn ghost" id="pcLog">Sync log</button></div>' +
-    '<div style="margin-bottom:12px">' + line + '</div>' +
-    ((st.devices || []).length ?
-      '<div class="tw"><table class="t"><thead><tr><th>Machine (shown as place)</th><th>IP address</th><th>Connection</th><th class="r">Users</th><th class="r">Punches in machine</th><th>Machine clock</th><th>Newest punch sent</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-      : '<div class="empty">No machine added on this PC yet. Click "+ Add machine" and enter its IP address.</div>') +
-    '<div class="hint">' + (st.configured ? 'Signs in to the sheet as ' + esc(st.adminId) + ' · <a href="#" id="pcChange">change</a> · ' : '') +
-    'Syncs every 5 minutes while this PC is on' + (st.busy ? '' : ', next at ' + esc(String(st.nextRun || '').slice(11, 16))) + ' · service ' + esc(st.version) + '</div></div>';
-  $('pcSync').onclick = syncNow;
-  $('pcAdd').onclick = function () { machineForm(null); };
-  $('pcLog').onclick = showSyncLog;
-  $('pcResend').onclick = resendForm;
-  $('pcCheck').onclick = function () { checkMachines(''); };
-  if ($('pcChange')) $('pcChange').onclick = function (ev) { ev.preventDefault(); AG.showSignin = true; drawPc(); };
-  if ($('pcSignX')) $('pcSignX').onclick = function () { AG.showSignin = false; drawPc(); };
-  if ($('pcSign')) $('pcSign').onclick = function () {
-    var b = this; b.disabled = true; $('pcErr').textContent = '';
-    agent('signin', { webAppUrl: S.url, adminId: val('pcId'), pin: val('pcPin') }).then(function (s) {
-      AG.st = s; AG.showSignin = false; drawPc(); syncBtn(); toast('Sync is on for this PC.'); watchSync();
-    }).catch(function (e) { $('pcErr').textContent = e.message; b.disabled = false; });
-  };
-  box.querySelectorAll('[data-mcchk]').forEach(function (b) { b.onclick = function () { checkMachines(b.dataset.mcchk); }; });
-  box.querySelectorAll('[data-mcedit]').forEach(function (b) { b.onclick = function () { machineForm(st.devices.filter(function (d) { return d.key === b.dataset.mcedit; })[0]); }; });
-  box.querySelectorAll('[data-mcdel]').forEach(function (b) {
-    b.onclick = function () {
-      var d = st.devices.filter(function (x) { return x.key === b.dataset.mcdel; })[0];
-      confirmBox('Remove machine', 'Stop reading <b>' + esc(d.name) + '</b> (' + esc(d.ip) + ') from this PC? Punches already in the sheet stay.', 'Remove', function () {
-        return agent('removeDevice', { dev: d.key }).then(function (s) { AG.st = s; return 'Machine removed'; });
-      });
-    };
-  });
-}
-function checkMachines(key) {
-  busy(true);
-  return agent('check', { dev: key }).then(function (s) {
-    busy(false); AG.st = s; drawPc();
-    var bad = (s.devices || []).filter(function (d) { return (!key || d.key === key) && !d.ok; });
-    toast(bad.length ? 'Not reachable: ' + bad.map(function (d) { return d.name; }).join(', ') : 'Machine connected', !!bad.length);
-  }, function (e) { busy(false); toast(e.message, true); });
-}
-function machineForm(d) {
-  var isNew = !d; d = d || { name: '', ip: '', port: 4370, commKey: 0 };
-  var force = false;
-  var html = '<div class="two"><div><label>Machine IP address</label><input id="mcIp" value="' + esc(d.ip) + '" placeholder="e.g. 192.168.0.160"></div>' +
-    '<div><label>Name (shown as the place in attendance)</label><input id="mcName" value="' + esc(d.name) + '" placeholder="e.g. Factory gate biometric"></div></div>' +
-    '<div class="two"><div><label>Port</label><input id="mcPort" type="number" value="' + esc(d.port || 4370) + '"></div>' +
-    '<div><label>Comm key / password</label><input id="mcKey" type="number" value="' + esc(d.commKey || 0) + '"></div></div>' +
-    '<div class="hint">Find the IP on the machine under Menu > Comm. > Ethernet. Port is usually 4370 and the comm key 0. This PC must be on the same network as the machine.</div>' +
-    (isNew ? '<label style="display:flex;gap:8px;align-items:center;font-weight:400;font-size:13px;color:inherit;margin-top:12px"><input type="checkbox" id="mcAll" checked> On the first sync, send all punches already stored in this machine (punches already in the sheet are skipped)</label>' : '');
-  modal(isNew ? 'Add biometric machine' : 'Edit machine', html, {
-    saveText: isNew ? 'Connect and add' : 'Connect and save',
-    save: function () {
-      var req = { old: isNew ? '' : d.key, ip: val('mcIp'), name: val('mcName'), port: val('mcPort'), commKey: val('mcKey'), importAll: isNew ? $('mcAll').checked : false, skipTest: force };
-      busy(true);
-      return agent('saveDevice', req).then(function (s) {
-        busy(false); AG.st = s; syncBtn(); watchSync();
-        return isNew ? 'Machine added. ' + (s.configured ? 'It is being synced now.' : 'Turn on the sync to start sending punches.') : 'Machine saved';
-      }, function (e) {
-        busy(false);
-        if (/^NOCONNECT: /.test(e.message)) {
-          force = true; $('mSave').textContent = 'Save anyway';
-          throw new Error('Could not connect to the machine: ' + e.message.slice(11) + '. Check the IP, that the machine is on, and that this PC is on the same network. Click "Save anyway" to add it without checking.');
-        }
-        throw e;
-      });
-    }
-  });
-}
-function resendForm() {
-  modal('Send punches again', '<label>Send every punch stored in the machines from this date</label><input type="date" id="rsFrom" value="' + esc(today()) + '" max="' + esc(today()) + '">' +
-    '<div class="hint">Use this after you correct an employee\'s machine ID in Employees, or if punches are missing. Punches already in the sheet are skipped.</div>', {
-    saveText: 'Send again',
-    save: function () {
-      if (!val('rsFrom')) throw new Error('Pick a date');
-      return agent('resend', { from: val('rsFrom') }).then(function (d) { AG.st = d.status; syncBtn(); watchSync(); return d.started ? 'Sending again…' : 'A sync is already running. Try again when it finishes.'; });
-    }
-  });
-}
-function showSyncLog() {
-  agent('log', { lines: 150 }).then(function (d) {
-    modal('Sync log (this PC)', '<pre style="max-height:60vh;overflow:auto;font-size:12px;background:#f6f7f9;padding:10px;border-radius:8px;white-space:pre-wrap">' + esc(d.lines.slice().reverse().join('\n') || 'Empty') + '</pre>', { wide: true, noFocus: true });
-  }).catch(function (e) { toast(e.message, true); });
-}
+/* ------------------------------------------------------------ Biometric sync (status from the NAS) */
 
 function agoText(stamp) {
   var m = String(stamp || '').match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/);
@@ -950,7 +773,6 @@ RENDER.biometric = function () {
     if (r.error) { $('view').innerHTML = '<div class="note">' + esc(r.error) + '</div>'; return; }
     var now = r.now || '', pcs = r.pcs || [];
     var nas = pcs.filter(function (p) { return p.kind === 'nas'; })[0] || pcs.filter(function (p) { return p.pc === 'DATASERVER'; })[0];
-    var others = pcs.filter(function (p) { return p !== nas; });
     var html = '';
     // NAS connection
     if (!nas) {
@@ -988,13 +810,6 @@ RENDER.biometric = function () {
       '<div><label>Machine history imported</label><div><b>' + (r.importDone ? 'Yes' : 'Not yet (the next sync imports it)') + '</b></div></div>' +
       '<div><label>Machine IDs not in Employees (today)</label><div><b>' + esc((r.unknownToday || []).join(', ') || 'None') + '</b></div></div>' +
       '</div><div class="hint">Punches are never added twice.</div></div>';
-    if (others.length) {
-      html += '<div class="card"><h3>Earlier PC syncs</h3><div class="tw"><table class="t"><thead><tr><th>PC</th><th>Last run</th><th>Result</th><th>Details</th><th>Version</th></tr></thead><tbody>' +
-        others.map(function (p) {
-          return '<tr><td><b>' + esc(p.pc) + '</b></td><td>' + esc(ddt(p.time)) + ' <span class="muted">(' + esc(minsText(minsSince(p.time, now))) + ')</span></td>' +
-            '<td>' + (p.ok ? '<span class="tag ok">OK</span>' : '<span class="tag bad">Error</span>') + '</td><td>' + esc(p.message) + '</td><td class="muted">' + esc(p.version || '') + '</td></tr>';
-        }).join('') + '</tbody></table></div><div class="hint">PCs no longer read the machine; the NAS does it. These are their last runs.</div></div>';
-    }
     $('view').innerHTML = html;
   });
 };
