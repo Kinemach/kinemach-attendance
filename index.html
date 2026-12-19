@@ -51,6 +51,12 @@ header .t b{display:block;font-size:15px;line-height:1.25}
 header .t span{font-size:12px;opacity:.85}
 header button{background:rgba(255,255,255,.16);border:0;color:#fff;border-radius:9px;padding:8px 11px;font-size:13px}
 main{flex:1;overflow-y:auto;padding:14px 14px 22px}
+header button.ic{padding:7px 8px;display:flex}
+header button.ic svg{width:20px;height:20px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#mainWrap{flex:1;min-height:0;display:flex;flex-direction:column;position:relative;overflow:hidden}
+#ptr{position:absolute;left:50%;top:0;width:38px;height:38px;margin:-46px 0 0 -19px;border-radius:50%;background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.22);display:flex;align-items:center;justify-content:center;z-index:5;pointer-events:none}
+#ptr svg{width:22px;height:22px;fill:none;stroke:var(--p);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+#ptr.go{transition:transform .2s}
 nav{display:flex;background:#fff;border-top:1px solid var(--line)}
 nav button{flex:1;border:0;background:none;padding:9px 2px 10px;font-size:11px;color:var(--mut)}
 nav button svg{display:block;margin:0 auto 2px;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
@@ -117,9 +123,10 @@ th{color:var(--mut);font-weight:600;font-size:12px}
 <div id="app" class="hide">
   <header>
     <div class="t"><b id="hCompany">Attendance</b><span id="hUser"></span></div>
+    <button id="refreshBtn" class="ic" aria-label="Refresh" title="Refresh"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
     <button id="menuBtn">Account</button>
   </header>
-  <main id="main"></main>
+  <div id="mainWrap"><div id="ptr"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></div><main id="main"></main></div>
   <nav id="nav"></nav>
 </div>
 
@@ -356,6 +363,45 @@ function go(tab) {
   $('main').innerHTML = ''; $('main').scrollTop = 0;
   ({ home: loadHome, history: loadHistory, leave: loadLeave, holidays: loadHolidays, admin: loadAdmin, approve: loadApprovals })[tab]();
 }
+/* Refresh: drop the saved screen copies and load the page again from the server, keeping the chosen month/date.
+   Tap the button in the top bar, or pull the page down from the top. */
+function refreshPage() {
+  if (!S.user || $('modal').className !== 'hide' || $('busy').className !== 'hide') return;
+  memClear();
+  var t = S.tab;
+  if (t === 'history' && $('hMonth')) return loadHistory($('hMonth').value);
+  if (t === 'admin') {
+    if (S.adminTab === 'today' && $('aDate')) return adminToday($('aDate').value);
+    if (S.adminTab === 'report' && lastReport && $('rBtn')) return $('rBtn').click();
+    return loadAdmin();
+  }
+  ({ home: loadHome, leave: loadLeave, holidays: loadHolidays, approve: loadApprovals })[t]();
+}
+$('refreshBtn').onclick = refreshPage;
+(function () {
+  var m = $('main'), ptr = $('ptr'), y0 = null, dy = 0, MAX = 110, GO = 70;
+  function set(d, anim) {
+    ptr.className = anim ? 'go' : '';
+    ptr.style.transform = 'translateY(' + d + 'px) rotate(' + (d * 3) + 'deg)';
+    ptr.style.opacity = d > 0 ? Math.min(1, d / GO) : 0;
+  }
+  set(0);
+  m.addEventListener('touchstart', function (e) { y0 = (m.scrollTop <= 0 && e.touches.length === 1) ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
+  m.addEventListener('touchmove', function (e) {
+    if (y0 === null) return;
+    var d = e.touches[0].clientY - y0;
+    if (d <= 0 || m.scrollTop > 0) { dy = 0; set(0); return; }
+    dy = Math.min(MAX, d * 0.5); set(dy);
+  }, { passive: true });
+  function end() {
+    if (y0 === null) return;
+    y0 = null;
+    if (dy >= GO) { set(GO, true); refreshPage(); setTimeout(function () { set(0, true); }, 450); }
+    else set(0, true);
+    dy = 0;
+  }
+  m.addEventListener('touchend', end); m.addEventListener('touchcancel', end);
+})();
 function openModal(html) { $('sheet').innerHTML = html; $('modal').className = ''; }
 function closeModal() { $('modal').className = 'hide'; $('sheet').innerHTML = ''; }
 $('modal').onclick = function (e) { if (e.target === $('modal')) closeModal(); };
