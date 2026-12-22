@@ -143,6 +143,8 @@ var S = { token: '', user: null, company: '', tab: 'home', home: null, mode: 'Of
 var $ = function (id) { return document.getElementById(id); };
 
 /* ---------- small helpers ---------- */
+/** Attendance remarks for the screen: leaves out the "Edited by <admin>" notes, which stay in the sheet. */
+function showRemarks(s) { return String(s || '').split(/;\s*/).filter(function (p) { return p && !/^Edited by /.test(p); }).join('; '); }
 function esc(s) { return String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function getPref(k) { try { return N ? N.getPref(k) : (localStorage.getItem(k) || ''); } catch (e) { return ''; } }
 function setPref(k, v) { try { if (N) N.setPref(k, v); else localStorage.setItem(k, v); } catch (e) { } }
@@ -452,7 +454,7 @@ function drawHome() {
   }
   if (!r && h.doneRecord) {
     var d = h.doneRecord;
-    html += '<div class="row"><div class="grow"><b>' + esc(d.place) + '</b><div class="mut sm">' + esc(d.mode) + (d.remarks ? ' · ' + esc(d.remarks) : '') + '</div></div>' + tagFor(d.status) + '</div>' +
+    html += '<div class="row"><div class="grow"><b>' + esc(d.place) + '</b><div class="mut sm">' + esc(d.mode) + (showRemarks(d.remarks) ? ' · ' + esc(showRemarks(d.remarks)) : '') + '</div></div>' + tagFor(d.status) + '</div>' +
       '<div class="times"><div><b>' + esc(d.inTime) + '</b><span>Check in</span></div><div><b>' + esc(d.outTime) + '</b><span>Check out</span></div><div><b>' + (d.hours ? esc(d.hours) + ' h' : '—') + '</b><span>Worked</span></div></div>' +
       '<div class="mut sm" style="margin-top:10px;text-align:center">Attendance complete for today</div>' +
       '<button class="btn ghost" id="ciAgain" style="margin-top:10px">Checked out by mistake? Check In again</button>';
@@ -471,7 +473,7 @@ function drawHome() {
     }
     html += '<button class="btn" id="ciBtn">Check In</button><div class="mut sm" style="margin-top:8px;text-align:center">Your GPS location is recorded with the check-in</div>';
   } else {
-    html += '<div class="row"><div class="grow"><b>' + esc(r.place) + '</b><div class="mut sm">' + esc(r.mode) + (r.remarks ? ' · ' + esc(r.remarks) : '') + '</div></div>' + tagFor(r.status) + '</div>' +
+    html += '<div class="row"><div class="grow"><b>' + esc(r.place) + '</b><div class="mut sm">' + esc(r.mode) + (showRemarks(r.remarks) ? ' · ' + esc(showRemarks(r.remarks)) : '') + '</div></div>' + tagFor(r.status) + '</div>' +
       '<div class="times"><div><b>' + esc(r.inTime) + '</b><span>Check in</span></div><div><b>' + (r.outTime ? esc(r.outTime) : '—') + '</b><span>Check out</span></div><div><b>' + (r.hours ? esc(r.hours) + ' h' : '—') + '</b><span>Worked</span></div></div>';
     if (r.lastOut) html += '<div class="mut sm" style="margin-top:6px;text-align:center">Checked in again after check-out at ' + esc(r.lastOut) + '</div>';
     if (!r.outTime) html += '<button class="btn out" id="coBtn">Check Out</button>';
