@@ -329,7 +329,7 @@ function apiNet(action, data, quiet) {
    something changed). A copy younger than 20 s is used without asking Google again.
    Any change (save, delete, approve, ...) clears every saved copy, so nothing old is shown after it. */
 var READS = /^(adminData|adminLeaves|adminToday|adminMonth|adminRecords|adminBalances|approvals|holidays|history|salaryData)$/;
-var NEUTRAL = /^(login|bioStatus|renewToken)$/;
+var NEUTRAL = /^(login|bioStatus|renewToken|bioReadUsers|bioNewUsers)$/;
 var RC = { mem: {}, inflight: {}, fresh: 20000, timer: null };
 function rcPrefix() { return 'kmc1|' + (S.user ? S.user.empId : '') + '|'; }
 function rcKey(action, data) { return rcPrefix() + action + '|' + JSON.stringify(data || {}); }
@@ -2133,7 +2133,7 @@ RENDER.employees = function () {
   var total = S.data.employees.length, act = activeEmps().length;
   $('view').innerHTML = '<div class="bar"><div class="f"><label>Search</label><input id="eQ" value="' + esc(UI.q) + '" placeholder="Name, ID, dept"></div>' +
     '<label style="display:flex;gap:6px;align-items:center;margin:0 0 8px"><input type="checkbox" id="eIn"' + (UI.empInactive ? ' checked' : '') + '> Show inactive (' + (total - act) + ')</label><span class="sp"></span>' +
-    '<button class="btn ghost" id="eCsv">Export Excel</button><button class="btn" id="eAdd">+ Add employee</button></div>' +
+    '<button class="btn ghost" id="eCsv">Export Excel</button><button class="btn ghost" id="eMach" title="Find people added in the biometric machine who are not in this list">Read from machine</button><button class="btn" id="eAdd">+ Add employee</button></div>' +
     table('eTable', [
       { h: 'Emp ID', v: function (e) { return e.empId; } }].concat(hasEmpNo() ? [
       { h: 'Employee No', v: function (e) { return e.empNo || ''; } },
@@ -2152,6 +2152,7 @@ RENDER.employees = function () {
   searchBox('eQ', RENDER.employees);
   $('eIn').onchange = function () { UI.empInactive = this.checked; RENDER.employees(); };
   $('eAdd').onclick = function () { editEmployee(null); };
+  $('eMach').onclick = readMachineUsers;
   $('eCsv').onclick = function () { downloadCsv('Employees', [['EmpID', 'EmployeeNo', 'MachineID', 'Name', 'Designation', 'Department', 'HOD of', 'Role', 'Active', 'JoinDate', 'Shift', 'WeeklyOff', 'PhoneLocked']].concat(list.map(function (e) { return [e.empId, e.empNo || '', e.bioId || e.empId, e.name, e.designation || '', e.dept, (e.hodOf || []).join(', '), e.role, e.active ? 'Y' : 'N', dd(e.join), shiftText(e), e.weeklyOff || 'Company: ' + ((S.data.settings || {}).WeeklyOff || ''), e.phoneLocked ? 'Y' : 'N']; }))); };
   $('view').onclick = function (ev) {
     var a = ev.target.closest('[data-emp]'); if (a) { ev.preventDefault(); employeeMonth(a.dataset.emp, ''); return; }
@@ -2167,8 +2168,42 @@ RENDER.employees = function () {
 };
 /** Backend v24+: Employee No (company number) and Machine ID are separate from the sign-in Employee ID. */
 function hasEmpNo() { return (S.data.employees || []).some(function (x) { return x.empNo !== undefined; }); }
-function editEmployee(e) {
-  var isNew = !e; e = e || { active: true, role: 'employee' };
+/* "Read from machine": the NAS reads the people enrolled in the biometric machine (it checks for
+   this request every 10 s) and the ones missing here are listed, ready to add. */
+function readMachineUsers() {
+  modal('New employees in the machine', '<div id="muBox"><p>Reading the biometric machine…</p><p class="mut sm">This usually takes 10 to 60 seconds.</p></div>', { noFocus: true });
+  var box = $('muBox'), end = Date.now() + 120000, open = function () { return document.body.contains(box); };
+  var fail = function (m) { if (open()) box.innerHTML = '<div class="note">' + esc(m) + '</div>'; };
+  api('bioReadUsers').then(function (q) {
+    (function check() {
+      if (!open()) return;
+      if (Date.now() > end) return fail('The NAS did not answer. Check on the Biometric sync page that it is online, then try again.');
+      apiNet('bioNewUsers', { req: q.req }, true).then(function (r) {
+        if (!open()) return;
+        if (r.done) showMachineUsers(r); else setTimeout(check, 3000);
+      }).catch(function (e) { fail(e.message); });
+    })();
+  }).catch(function (e) { fail(e.message); });
+}
+function showMachineUsers(r) {
+  modal('New employees in the machine', (r.error ? '<div class="note">' + esc(r.error) + '</div>' : '') + (r.users.length
+    ? '<p class="mut sm">In the biometric machine but not in Employees. Press Add to fill in the rest of the details and set a PIN.</p>' +
+      '<div class="tw"><table class="t"><thead><tr><th>Machine ID</th><th>Name in machine</th><th></th></tr></thead><tbody>' + r.users.map(function (u, i) {
+        return '<tr><td>' + esc(u.uid) + '</td><td>' + (u.name ? esc(u.name) : '<span class="mut">No name</span>') + '</td><td class="act"><button class="btn sm" data-mu="' + i + '">Add</button></td></tr>';
+      }).join('') + '</tbody></table></div>'
+    : r.error && !r.total ? '' : '<p>No new employees. All ' + esc(r.total) + ' people in the machine are already in Employees.</p>'), { noFocus: true });
+  $('modal').querySelector('.bd').onclick = function (ev) {
+    var b = ev.target.closest('[data-mu]'); if (!b) return;
+    var u = r.users[+b.dataset.mu];
+    editEmployee(null, { empId: u.empId, name: u.name, bioId: u.empId ? '' : u.uid }, function () {
+      var rest = r.users.filter(function (x) { return x !== u; });
+      if (rest.length) showMachineUsers({ users: rest, total: r.total });
+    });
+  };
+}
+/** fill = details to start a new employee with; added = called after that employee is saved. */
+function editEmployee(e, fill, added) {
+  var isNew = !e; e = e || Object.assign({ active: true, role: 'employee' }, fill);
   var depts = {}; (S.data.departments || []).forEach(function (x) { depts[x.name] = 1; }); (S.data.employees || []).forEach(function (x) { if (x.dept) depts[x.dept] = 1; });
   var deptRows = S.data.departments || [], hasOrg = !!S.data.departments;
   var isHod = !!(e.dept && (e.hodOf || []).some(function (x) { return x.toLowerCase() === e.dept.toLowerCase(); }));
@@ -2216,7 +2251,7 @@ function editEmployee(e) {
         q.weeklyOff = wm === 'own' ? [].map.call($('eWo').querySelectorAll('button.on'), function (x) { return x.dataset.d; }).join(',') : wm;
         if (wm === 'own' && !q.weeklyOff) throw new Error('Pick at least one weekly off day, or choose "No weekly off"');
       }
-      return api('saveEmployee', q).then(function (d) { return d.message; });
+      return api('saveEmployee', q).then(function (d) { if (added) setTimeout(added, 0); return d.message; });
     }
   });
   if (hasOrg) {
