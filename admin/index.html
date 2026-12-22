@@ -278,6 +278,8 @@ function migratePrefs() {
   keys.reduce(function (chain, k) { return chain.then(function () { return setPref(k, store.get(k)); }); }, Promise.resolve())
     .then(function () { toast('Settings saved on this PC (rules, penalties, rating) are now shared with all admins.'); }, function () {});
 }
+/** Attendance remarks for the screen: leaves out the "Edited by <admin>" notes, which stay in the sheet. */
+function showRemarks(s) { return String(s || '').split(/;\s*/).filter(function (p) { return p && !/^Edited by /.test(p); }).join('; '); }
 function esc(s) { return String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function pad(n) { return (n < 10 ? '0' : '') + n; }
 /** yyyy-mm-dd -> DD-MM-YY */
@@ -850,7 +852,7 @@ function drawToday(r) {
         { h: 'Hours', v: function (x) { return parseFloat(x.hours) || 0; }, html: function (x) { return esc(x.hours || ''); }, cls: 'r' },
         { h: 'Mode', v: function (x) { return x.mode || ''; } },
         { h: 'Place', v: function (x) { return x.place || ''; } },
-        { h: 'Remarks', v: function (x) { return x.remarks || ''; }, html: function (x) { return '<span class="sm mut">' + esc(x.remarks || '') + '</span>'; } },
+        { h: 'Remarks', v: function (x) { return showRemarks(x.remarks); }, html: function (x) { return '<span class="sm mut">' + esc(showRemarks(x.remarks)) + '</span>'; } },
         { h: '', html: function (x) { return (!x.inTime && (x.state === 'Absent' || x.state === 'Not marked') ? '<button class="btn ghost sm" data-mlv="' + esc(x.empId) + '" title="Mark leave for this day">Mark leave</button><button class="btn ghost sm" data-mod="' + esc(x.empId) + '" title="Mark on duty (OD) for this day">Mark OD</button>' : '') + (x.state === 'Leave' ? '<button class="btn ghost sm" data-elv="' + esc(x.empId) + '" title="Change or cancel this leave">Edit leave</button>' : '') + (x.state === 'Off' && !x.inTime ? '' : '<button class="btn ghost sm" data-edit="' + esc(x.empId) + '">' + (x.inTime ? 'Edit' : 'Add') + '</button>'); }, cls: 'act' }
       ], rows, 'No employees match');
     $('view').innerHTML = html;
@@ -865,7 +867,7 @@ function drawToday(r) {
     $('tOd').onclick = function () { markOD({ from: r.date, to: r.date }); };
     $('tCsv').onclick = function () {
       downloadCsv('Attendance ' + dd(r.date), [['Date', 'EmpID', 'Name', 'Department', 'State', 'Status', 'In', 'Out', 'Hours', 'Mode', 'Place', 'Remarks']].concat(rows.map(function (x) {
-        return [dd(r.date), x.empId, x.name, x.dept, x.state, x.status, x.inTime, x.outTime, x.hours, x.mode, x.place, x.remarks];
+        return [dd(r.date), x.empId, x.name, x.dept, x.state, x.status, x.inTime, x.outTime, x.hours, x.mode, x.place, showRemarks(x.remarks)];
       })));
     };
     wireRowLinks(function (empId) { var x = r.rows.filter(function (y) { return y.empId === empId; })[0]; editAttendance({ empId: empId, date: r.date, inTime: x.inTime, outTime: x.outTime, place: x.place, exists: !!x.inTime }); });
@@ -1333,13 +1335,13 @@ RENDER.records = function () {
         { h: 'Out dist (m)', v: function (x) { return parseFloat(x.outDist) || 0; }, html: function (x) { return esc(x.outDist); }, cls: 'r' },
         { h: 'Hours', v: function (x) { return parseFloat(x.hours) || 0; }, html: function (x) { return esc(x.hours); }, cls: 'r' },
         { h: 'Status', v: function (x) { return x.status; }, html: function (x) { return statusTag(x.status); } },
-        { h: 'Remarks', v: function (x) { return x.remarks; }, html: function (x) { return '<span class="sm mut">' + esc(x.remarks) + '</span>'; } },
+        { h: 'Remarks', v: function (x) { return showRemarks(x.remarks); }, html: function (x) { return '<span class="sm mut">' + esc(showRemarks(x.remarks)) + '</span>'; } },
         { h: '', html: function (x) { return '<button class="btn ghost sm" data-edit="' + esc(x.empId + '|' + x.date) + '">Edit</button>'; }, cls: 'act' }
       ], r.rows, 'No attendance in this period');
     $('lCsv').disabled = false;
     $('lCsv').onclick = function () {
       downloadCsv('Attendance log ' + dd(r.from) + ' to ' + dd(r.to), [['Date', 'EmpID', 'Name', 'Mode', 'Place', 'InTime', 'InLat', 'InLng', 'InDistM', 'OutDate', 'OutTime', 'OutLat', 'OutLng', 'OutDistM', 'Hours', 'Status', 'Remarks']].concat(r.rows.map(function (x) {
-        return [dd(x.date), x.empId, x.name, x.mode, x.place, x.inTime, x.inLat, x.inLng, x.inDist, dd(x.outDate), x.outTime, x.outLat, x.outLng, x.outDist, x.hours, x.status, x.remarks];
+        return [dd(x.date), x.empId, x.name, x.mode, x.place, x.inTime, x.inLat, x.inLng, x.inDist, dd(x.outDate), x.outTime, x.outLat, x.outLng, x.outDist, x.hours, x.status, showRemarks(x.remarks)];
       })));
     };
     wireRowLinks(function (key) {
