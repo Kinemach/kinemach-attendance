@@ -552,7 +552,7 @@ function monthHtml(d) {
     (s.missingOut ? '<div class="mut sm" style="margin-top:10px">' + s.missingOut + ' day(s) without check-out</div>' : '') + '</div>';
   var rows = d.days.filter(function (x) { return x.kind !== '-' && !(x.kind === 'Weekly Off' && x.date > d.today); }).reverse();
   html += '<div class="card"><h3>Days</h3>' + (rows.length ? '<div class="list">' + rows.map(function (x) {
-    var sub = x.inTime ? esc(x.inTime) + ' – ' + (x.outTime ? esc(x.outTime) : 'no check-out') + (x.hours ? ' · ' + esc(x.hours) + ' h' : '') + ' · ' + esc(x.place) : esc(x.note || '');
+    var sub = x.inTime ? esc(x.inTime) + ' – ' + (x.outTime ? esc(x.outTime) : 'no check-out') + (x.hours ? ' · ' + esc(x.hours) + ' h' : '') + ' · ' + esc(x.place) + (x.half ? '<br>' + esc(x.note) : '') : esc(x.note || '');
     return '<div class="row"><div style="width:52px"><b>' + (+x.date.slice(8)) + '</b> <span class="mut sm">' + x.day + '</span></div><div class="grow sm mut">' + sub + '</div>' + tagFor(x.kind) + '</div>';
   }).join('') + '</div>' : '<div class="empty">Nothing to show</div>') + '</div>';
   return html;
@@ -811,12 +811,14 @@ function savePdf(name, bytes) {
 }
 
 /* ---------- leave ---------- */
+/** "2 day(s)", or "Half day (first half)". */
+function daysText(r) { return r.session ? 'Half day (' + esc(r.session.toLowerCase()) + ')' : esc(r.days) + ' day(s)'; }
 function loadLeave() {
   swr('leaves').then(function (d) {
     if (S.tab !== 'leave') return;
     var html = '<div class="card"><h3>Balance ' + d.year + '</h3>' + balanceHtml(d.balance) + '<button class="btn" id="applyBtn">Apply for leave</button></div>';
     html += '<div class="card"><h3>My requests</h3>' + (d.requests.length ? '<div class="list">' + d.requests.map(function (r) {
-      return '<div><div class="row"><div class="grow"><b>' + esc(r.type) + '</b> · ' + esc(r.days) + ' day(s)</div>' + tagFor(r.status) + '</div>' +
+      return '<div><div class="row"><div class="grow"><b>' + esc(r.type) + '</b> · ' + daysText(r) + '</div>' + tagFor(r.status) + '</div>' +
         '<div class="mut sm">' + shortDate(r.from) + (r.to !== r.from ? ' – ' + shortDate(r.to) : '') + ' · ' + esc(r.reason) + '</div>' +
         (r.approvals ? '<div class="mut sm">Approvals: ' + esc(r.approvals) + '</div>' : '') +
         (r.status === 'Pending' && r.sentTo ? '<div class="mut sm">Waiting for ' + esc(r.sentTo) + '</div>' : '') +
@@ -824,22 +826,47 @@ function loadLeave() {
         (r.status === 'Pending' ? '<button class="btn small ghost" data-cancel="' + esc(r.id) + '" style="margin-top:8px">Cancel request</button>' : '') + '</div>';
     }).join('') + '</div>' : '<div class="empty">No leave requests yet</div>') + '</div>';
     $('main').innerHTML = html;
-    $('applyBtn').onclick = function () { applyForm(d.balance); };
+    $('applyBtn').onclick = function () { applyForm(d); };
     Array.prototype.forEach.call(document.querySelectorAll('[data-cancel]'), function (b) {
       b.onclick = function () { api('cancelLeave', { id: b.getAttribute('data-cancel') }).then(function (x) { toast(x.message); loadLeave(); }, fail); };
     });
   }, fail);
 }
-function applyForm(balance) {
-  openModal('<h2>Apply for leave</h2><div class="card"><label style="margin-top:0">Leave type</label><select id="lvType">' + balance.map(function (b) {
+function applyForm(d) {
+  var opt = d.optionalType || '', hols = d.optionalHolidays || [], types = d.balance.slice();
+  if (opt && !types.some(function (b) { return b.type === opt; })) types.push({ type: opt, remaining: null });
+  openModal('<h2>Apply for leave</h2><div class="card"><label style="margin-top:0">Leave type</label><select id="lvType">' + types.map(function (b) {
     return '<option value="' + esc(b.type) + '">' + esc(b.type) + (b.remaining === null ? '' : ' (' + (b.remaining - b.pending) + ' available)') + '</option>';
-  }).join('') + '</select><label>From</label><input type="date" id="lvFrom"><label>To</label><input type="date" id="lvTo">' +
-    '<label>Reason</label><textarea id="lvReason" maxlength="300"></textarea><button class="btn" id="lvSend">Send request</button></div>');
+  }).join('') + '</select>' +
+    '<div id="lvOptW" class="hide">' + (hols.length ? '<label>Optional holiday</label><select id="lvHol"><option value="">Choose…</option>' + hols.map(function (h) {
+      return '<option value="' + esc(h.date) + '">' + esc(h.name) + ' · ' + esc(h.day.slice(0, 3)) + ', ' + niceDate(h.date) + '</option>';
+    }).join('') + '</select>' : '<div class="mut sm" style="margin-top:12px">There are no optional holidays left to apply for.</div>') + '</div>' +
+    '<div id="lvDatesW">' + (d.halfDay ? '<label>Duration</label><select id="lvSes"><option value="">Full day</option><option>First half</option><option>Second half</option></select>' : '') +
+    '<label id="lvFromL">From</label><input type="date" id="lvFrom"><div id="lvToW"><label>To</label><input type="date" id="lvTo"></div></div>' +
+    '<label id="lvReasonL">Reason</label><textarea id="lvReason" maxlength="300"></textarea><button class="btn" id="lvSend">Send request</button></div>');
+  var isOpt = function () { return !!opt && $('lvType').value === opt; };
+  var ses = function () { return $('lvSes') ? $('lvSes').value : ''; };
+  var show = function () {
+    $('lvOptW').className = isOpt() ? '' : 'hide';
+    $('lvDatesW').className = isOpt() ? 'hide' : '';
+    $('lvToW').className = ses() ? 'hide' : '';
+    $('lvFromL').textContent = ses() ? 'Date' : 'From';
+    $('lvReasonL').textContent = isOpt() ? 'Note (optional)' : 'Reason';
+    $('lvSend').disabled = isOpt() && !hols.length;
+  };
+  $('lvType').onchange = show; if ($('lvSes')) $('lvSes').onchange = show;
+  show();
   $('lvFrom').onchange = function () { if (!$('lvTo').value || $('lvTo').value < this.value) $('lvTo').value = this.value; };
   $('lvSend').onclick = function () {
-    var q = { type: $('lvType').value, from: $('lvFrom').value, to: $('lvTo').value, reason: $('lvReason').value.trim() };
-    if (!q.from || !q.to) return toast('Choose the dates', true);
-    if (!q.reason) return toast('Enter a reason', true);
+    var q = { type: $('lvType').value, reason: $('lvReason').value.trim() };
+    if (isOpt()) {
+      q.holiday = q.from = q.to = $('lvHol').value;
+      if (!q.holiday) return toast('Choose the optional holiday', true);
+    } else {
+      q.session = ses(); q.from = $('lvFrom').value; q.to = q.session ? q.from : $('lvTo').value;
+      if (!q.from || !q.to) return toast(q.session ? 'Choose the date' : 'Choose the dates', true);
+      if (!q.reason) return toast('Enter a reason', true);
+    }
     api('applyLeave', q).then(function (x) { closeModal(); toast(x.message); loadLeave(); }, fail);
   };
 }
@@ -850,8 +877,9 @@ function loadHolidays() {
     if (S.tab !== 'holidays') return;
     $('main').innerHTML = '<div class="card"><h3>Holidays ' + d.year + '</h3>' + (d.holidays.length ? '<div class="list">' + d.holidays.map(function (x) {
       var past = x.date < d.today;
-      return '<div class="row" style="' + (past ? 'opacity:.5' : '') + '"><div class="grow"><b>' + esc(x.name) + '</b><div class="mut sm">' + esc(x.day) + '</div></div><span>' + shortDate(x.date) + '</span></div>';
-    }).join('') + '</div>' : '<div class="empty">No holidays listed for this year</div>') + '</div>' +
+      return '<div class="row" style="' + (past ? 'opacity:.5' : '') + '"><div class="grow"><b>' + esc(x.name) + '</b><div class="mut sm">' + esc(x.day) + (x.optional ? ' · Optional' + (x.status ? ', leave ' + esc(x.status.toLowerCase()) : '') : '') + '</div></div><span>' + shortDate(x.date) + '</span></div>';
+    }).join('') + '</div>' : '<div class="empty">No holidays listed for this year</div>') +
+      (d.holidays.some(function (x) { return x.apply; }) ? '<div class="mut sm" style="margin-top:10px">To take an optional holiday, apply for it on the Leave page.</div>' : '') + '</div>' +
       '<div class="card"><h3>Weekly off</h3>' + esc(d.weeklyOff || 'None') + '</div>';
   }, fail);
 }
@@ -888,6 +916,7 @@ function adminToday(date) {
       '<div class="card" id="aList"><h3>Employees (' + (S.filter === 'All' ? c.total : rows.length + ' of ' + c.total) + ')</h3><div class="chips">' + filters.map(function (f) { return '<button class="' + (f === S.filter ? 'on' : '') + '">' + f + '</button>'; }).join('') + '</div>' +
       (rows.length ? '<div class="list">' + rows.map(function (r) {
         var sub = r.inTime ? esc(r.inTime) + (r.outTime ? ' – ' + esc(r.outTime) : '') + ' · ' + esc(r.place) + (r.status !== 'Present' ? ' · ' + esc(r.status) : '') : (r.state === 'Leave' ? esc(r.status) : esc(r.dept));
+        if (r.leave && r.state !== 'Leave') sub += ' · ' + esc(r.leave);
         return '<div class="row" data-emp="' + esc(r.empId) + '"><div class="grow"><b>' + esc(r.name) + '</b> <span class="mut sm">' + esc(r.empId) + '</span><div class="mut sm">' + sub + '</div></div>' + tagFor(r.state) + '</div>';
       }).join('') + '</div>' : '<div class="empty">No employees in this list</div>') + '</div>';
     $('aDate').onchange = function () { if (this.value) adminToday(this.value); };
@@ -919,7 +948,7 @@ function leaveItem(r, act) {
   var who = [r.designation, r.dept].filter(function (x) { return x; }).map(esc).join(' · ');
   var bal = r.balance && r.balance.remaining !== null && r.balance.remaining !== undefined ? ' · ' + r.balance.remaining + ' left' + (r.balance.pending ? ' (' + r.balance.pending + ' pending)' : '') : '';
   return '<div><div class="row"><div class="grow"><b>' + esc(r.name) + '</b> <span class="mut sm">' + esc(r.empId) + '</span>' + (who ? '<div class="mut sm">' + who + '</div>' : '') + '</div>' + (act ? '' : tagFor(r.status)) + '</div>' +
-    '<div class="sm">' + esc(r.type) + ' · ' + esc(r.days) + ' day(s) · ' + shortDate(r.from) + (r.to !== r.from ? ' – ' + shortDate(r.to) : '') + bal + '</div>' +
+    '<div class="sm">' + esc(r.type) + ' · ' + daysText(r) + ' · ' + shortDate(r.from) + (r.to !== r.from ? ' – ' + shortDate(r.to) : '') + bal + '</div>' +
     '<div class="mut sm">' + esc(r.reason) + '</div>' +
     (r.approvals ? '<div class="mut sm">Approvals: ' + esc(r.approvals) + '</div>' : '') +
     (act && r.sentTo ? '<div class="mut sm">Step: ' + esc(r.stage || '') + ' · waiting for ' + esc(r.sentTo) + '</div>' : '') +
@@ -1018,7 +1047,7 @@ function drawManage() {
     }), 'Add location');
   } else if (M.tab === 'Holidays') {
     html += list('Holidays', d.holidays.map(function (h, i) {
-      return '<div class="row tap" data-i="' + i + '" style="' + (h.date < d.today ? 'opacity:.5' : '') + '"><div class="grow"><b>' + esc(h.name) + '</b></div><span>' + niceDate(h.date) + '</span></div>';
+      return '<div class="row tap" data-i="' + i + '" style="' + (h.date < d.today ? 'opacity:.5' : '') + '"><div class="grow"><b>' + esc(h.name) + '</b>' + (h.type === 'Optional' ? '<div class="mut sm">Optional</div>' : '') + '</div><span>' + niceDate(h.date) + '</span></div>';
     }), 'Add holiday');
   } else if (M.tab === 'Leave types') {
     html += list('Leave types', d.leaveTypes.map(function (t, i) {
@@ -1109,9 +1138,9 @@ function locForm(l) {
 function holForm(h) {
   var isNew = !h; h = h || { date: '', name: '' };
   openModal('<h2>' + (isNew ? 'Add holiday' : 'Edit holiday') + '</h2><div class="card"><label style="margin-top:0">Date</label><input type="date" id="hDate" value="' + esc(h.date) + '">' +
-    '<label>Name</label><input id="hName" maxlength="60" value="' + esc(h.name) + '"><button class="btn" id="hSave">Save</button>' +
+    '<label>Name</label><input id="hName" maxlength="60" value="' + esc(h.name) + '"><label>Type</label><select id="hType"><option value="Normal">Normal holiday (everyone)</option><option value="Optional"' + (h.type === 'Optional' ? ' selected' : '') + '>Optional holiday (by leave application)</option></select><button class="btn" id="hSave">Save</button>' +
     (isNew ? '' : '<button class="btn ghost" id="hDel" style="color:var(--bad);border-color:var(--bad)">Delete holiday</button>') + '</div>');
-  $('hSave').onclick = function () { manageDo('saveHoliday', { origDate: isNew ? '' : h.date, date: $('hDate').value, name: $('hName').value.trim() }); };
+  $('hSave').onclick = function () { manageDo('saveHoliday', { origDate: isNew ? '' : h.date, date: $('hDate').value, name: $('hName').value.trim(), type: $('hType').value }); };
   if (!isNew) armDelete($('hDel'), function () { manageDo('deleteHoliday', { date: h.date }); });
 }
 function balForm(empId) {

@@ -846,14 +846,14 @@ function drawToday(r) {
         { h: 'Name', v: function (x) { return x.name; }, html: function (x) { return '<a href="#" data-emp="' + esc(x.empId) + '">' + esc(x.name) + '</a>'; } },
         { h: 'Department', v: function (x) { return x.dept; } },
         { h: 'State', v: function (x) { return x.state; }, html: function (x) { return stateTag(x.state); } },
-        { h: 'Status', v: function (x) { return x.status || ''; }, html: function (x) { return x.state === 'Leave' ? esc(x.status) : statusTag(x.status); } },
+        { h: 'Status', v: function (x) { return x.status || ''; }, html: function (x) { return x.state === 'Leave' ? esc(x.status) : statusTag(x.status) + (x.leave ? ' <span class="sm mut">' + esc(x.leave) + '</span>' : ''); } },
         { h: 'In', v: function (x) { return x.inTime || ''; } },
         { h: 'Out', v: function (x) { return x.outTime || ''; } },
         { h: 'Hours', v: function (x) { return parseFloat(x.hours) || 0; }, html: function (x) { return esc(x.hours || ''); }, cls: 'r' },
         { h: 'Mode', v: function (x) { return x.mode || ''; } },
         { h: 'Place', v: function (x) { return x.place || ''; } },
         { h: 'Remarks', v: function (x) { return showRemarks(x.remarks); }, html: function (x) { return '<span class="sm mut">' + esc(showRemarks(x.remarks)) + '</span>'; } },
-        { h: '', html: function (x) { return (!x.inTime && (x.state === 'Absent' || x.state === 'Not marked') ? '<button class="btn ghost sm" data-mlv="' + esc(x.empId) + '" title="Mark leave for this day">Mark leave</button><button class="btn ghost sm" data-mod="' + esc(x.empId) + '" title="Mark on duty (OD) for this day">Mark OD</button>' : '') + (x.state === 'Leave' ? '<button class="btn ghost sm" data-elv="' + esc(x.empId) + '" title="Change or cancel this leave">Edit leave</button>' : '') + (x.state === 'Off' && !x.inTime ? '' : '<button class="btn ghost sm" data-edit="' + esc(x.empId) + '">' + (x.inTime ? 'Edit' : 'Add') + '</button>'); }, cls: 'act' }
+        { h: '', html: function (x) { return (!x.inTime && (x.state === 'Absent' || x.state === 'Not marked') ? '<button class="btn ghost sm" data-mlv="' + esc(x.empId) + '" title="Mark leave for this day">Mark leave</button><button class="btn ghost sm" data-mod="' + esc(x.empId) + '" title="Mark on duty (OD) for this day">Mark OD</button>' : '') + (x.state === 'Leave' || x.leave ? '<button class="btn ghost sm" data-elv="' + esc(x.empId) + '" title="Change or cancel this leave">Edit leave</button>' : '') + (x.state === 'Off' && !x.inTime ? '' : '<button class="btn ghost sm" data-edit="' + esc(x.empId) + '">' + (x.inTime ? 'Edit' : 'Add') + '</button>'); }, cls: 'act' }
       ], rows, 'No employees match');
     $('view').innerHTML = html;
     $('tDate').onchange = function () { if (this.value) { UI.date = this.value; RENDER.today(); } };
@@ -867,7 +867,7 @@ function drawToday(r) {
     $('tOd').onclick = function () { markOD({ from: r.date, to: r.date }); };
     $('tCsv').onclick = function () {
       downloadCsv('Attendance ' + dd(r.date), [['Date', 'EmpID', 'Name', 'Department', 'State', 'Status', 'In', 'Out', 'Hours', 'Mode', 'Place', 'Remarks']].concat(rows.map(function (x) {
-        return [dd(r.date), x.empId, x.name, x.dept, x.state, x.status, x.inTime, x.outTime, x.hours, x.mode, x.place, showRemarks(x.remarks)];
+        return [dd(r.date), x.empId, x.name, x.dept, x.state, x.state !== 'Leave' && x.leave ? [x.status, x.leave].filter(Boolean).join(', ') : x.status, x.inTime, x.outTime, x.hours, x.mode, x.place, showRemarks(x.remarks)];
       })));
     };
     wireRowLinks(function (empId) { var x = r.rows.filter(function (y) { return y.empId === empId; })[0]; editAttendance({ empId: empId, date: r.date, inTime: x.inTime, outTime: x.outTime, place: x.place, exists: !!x.inTime }); });
@@ -938,7 +938,7 @@ function employeeMonth(empId, month) {
       r.days.map(function (x) {
         var canEdit = x.date <= r.today && x.kind !== '-';
         return '<tr><td>' + dd(x.date) + '</td><td>' + x.day + '</td><td>' + kindTag(x.kind) + (x.note ? ' <span class="sm mut">' + esc(x.note) + '</span>' : '') + '</td><td>' + esc(x.inTime || '') + '</td><td>' + esc(x.outTime || '') + '</td><td class="r">' + esc(x.hours || '') + '</td><td>' + esc(x.place || '') + '</td>' +
-          '<td class="act">' + (canEdit && !x.inTime && (x.kind === 'Absent' || x.kind === 'Not marked') ? '<button class="btn ghost sm" data-lv="' + x.date + '" title="Mark leave for this day">Leave</button><button class="btn ghost sm" data-od="' + x.date + '" title="Mark on duty (OD) for this day">OD</button>' : '') + (x.kind === 'Leave' ? '<button class="btn ghost sm" data-elv="' + x.date + '" title="Change or cancel this leave">Edit leave</button>' : '') + (canEdit ? '<button class="btn ghost sm" data-d="' + x.date + '">' + (x.inTime ? 'Edit' : 'Add') + '</button>' : '') + '</td></tr>';
+          '<td class="act">' + (canEdit && !x.inTime && (x.kind === 'Absent' || x.kind === 'Not marked') ? '<button class="btn ghost sm" data-lv="' + x.date + '" title="Mark leave for this day">Leave</button><button class="btn ghost sm" data-od="' + x.date + '" title="Mark on duty (OD) for this day">OD</button>' : '') + (x.kind === 'Leave' || x.half ? '<button class="btn ghost sm" data-elv="' + x.date + '" title="Change or cancel this leave">Edit leave</button>' : '') + (canEdit ? '<button class="btn ghost sm" data-d="' + x.date + '">' + (x.inTime ? 'Edit' : 'Add') + '</button>' : '') + '</td></tr>';
       }).join('') + '</tbody></table></div>';
     modal(r.employee.name + ' (' + r.employee.empId + ')' + (r.employee.dept ? ' · ' + r.employee.dept : ''), html, { wide: true, noFocus: true });
     $('emPrev').onclick = function () { employeeMonth(empId, addMonths(r.month, -1)); };
@@ -990,6 +990,7 @@ function hm(m) { if (m === null || m === undefined || m < 0) return ''; m = Math
 function leaveCode(type) {
   var t = String(type || '').trim(); if (!t) return 'LV';
   if (/loss of pay|lop|without pay/i.test(t)) return 'LOP';
+  if (/^(optional|restricted)\s*holiday/i.test(t)) return 'OH';
   var w = t.replace(/\bleave\b/i, '').trim().split(/\s+/).filter(Boolean);
   var c = w.length ? w.map(function (x) { return x[0]; }).join('').toUpperCase() + 'L' : 'LV';
   return c.length > 4 ? c.slice(0, 4) : c;
@@ -1029,7 +1030,9 @@ function dayInfo(d, C, R) {
   var offDay = !!C.off[weekdayOf(d.date)] || !!C.hol[d.date];
   if (d.inTime) {
     var a = mins(d.inTime), b = mins(d.outTime);
-    o.late = C.lateAfter >= 0 && a > C.lateAfter && !offDay;
+    // After a first-half leave the day starts at the middle of the shift.
+    var lateAfter = C.lateAfter + ((d.half || []).some(function (h) { return h.session === 'First half'; }) ? (C.shiftMins || R.basicHours * 60) / 2 : 0);
+    o.late = C.lateAfter >= 0 && a > lateAfter && !offDay;
     if (b >= 0) { if (b < a) b += 1440; o.work = b - a; }
     var half = d.kind === 'Half Day';
     if (offDay) { o.code = half ? 'WOP1/2' : 'WOP'; o.fill = 'FFFF00'; }
@@ -1047,6 +1050,13 @@ function dayInfo(d, C, R) {
   else if (d.kind === 'Leave') { o.code = leaveCode(d.note); o.fill = o.code === 'LOP' ? 'FF9999' : '92D050'; }
   else if (d.kind === 'Absent') { o.code = 'A'; o.fill = 'FF0000'; }
   else if (d.kind === 'Not marked') { o.code = ''; }
+  // Half-day leave: P/CL = half day worked and half day Casual Leave, A/CL = the other half absent, /CL = other half still to come.
+  if (d.half) {
+    o.hl = d.half.map(function (h) { return leaveCode(h.type); });
+    o.base = d.inTime ? (R.siteIsOD && d.mode === 'Site' ? 'OD' : 'P') : d.kind === 'Absent' ? 'A' : '';
+    o.code = o.hl.length > 1 ? (o.hl[0] === o.hl[1] ? o.hl[0] : o.hl.join('/')) : o.base + '/' + o.hl[0];
+    o.fill = o.base === 'A' ? 'FF9999' : 'FFFF00';
+  }
   return o;
 }
 
@@ -1054,7 +1064,10 @@ function dayInfo(d, C, R) {
 function monthTotals(days, R, penalty) {
   var t = { P: 0, OD: 0, HD: 0, half: 0, WO: 0, WOP: 0, A: 0, late: 0, leave: {}, leaveDays: 0, lop: 0, work: 0, basic: 0, ot: 0, food: 0, missingOut: 0 };
   days.forEach(function (o) {
-    if (o.code === 'P') t.P++; else if (o.code === 'OD') t.OD++; else if (o.code === 'HD') t.HD++; else if (o.code === 'WO') t.WO++;
+    if (o.hl) {
+      if (o.base === 'P') t.half++; else if (o.base === 'OD') t.OD += 0.5; else if (o.base === 'A') t.A += 0.5;
+      o.hl.forEach(function (c) { t.leave[c] = (t.leave[c] || 0) + 0.5; if (c === 'LOP') t.lop += 0.5; else t.leaveDays += 0.5; });
+    } else if (o.code === 'P') t.P++; else if (o.code === 'OD') t.OD++; else if (o.code === 'HD') t.HD++; else if (o.code === 'WO') t.WO++;
     else if (o.code === 'P1/2') t.half++; else if (/^WOP/.test(o.code)) t.WOP += o.code === 'WOP' ? 1 : 0.5; else if (o.code === 'A') t.A++;
     else if (o.kind === 'Leave') { t.leave[o.code] = (t.leave[o.code] || 0) + 1; if (o.code === 'LOP') t.lop++; else t.leaveDays++; }
     if (o.late) t.late++;
@@ -1102,10 +1115,12 @@ function prepMonth(r) {
   r.C = C; r.R = R;
   r.leaveCodes = {};
   (S.data.leaveTypes || []).forEach(function (t) { r.leaveCodes[leaveCode(t.type)] = t.type; });
+  if (S.data.optionalType) r.leaveCodes[leaveCode(S.data.optionalType)] = S.data.optionalType;
   r.employees.forEach(function (e) { Object.keys(e.tot.leave).forEach(function (k) { if (!r.leaveCodes[k]) r.leaveCodes[k] = k; }); });
   return r;
 }
 var KCLS = { 'P': 'k-P', 'OD': 'k-OD', 'P1/2': 'k-HF', 'WOP': 'k-HF', 'WOP1/2': 'k-HF', 'HD': 'k-H', 'WO': 'k-WO', 'A': 'k-A' };
+function kcls(o) { return o.hl ? (o.base === 'A' ? 'k-A' : o.base ? 'k-HF' : 'k-LV') : KCLS[o.code] || (o.kind === 'Leave' ? 'k-LV' : ''); }
 function drawRegister(r) {
   if (!r.C) prepMonth(r);
   var detail = UI.regMode !== 'compact';
@@ -1132,7 +1147,7 @@ function drawRegister(r) {
     var name = '<a href="#" data-emp="' + esc(e.employee.empId) + '">' + esc(e.employee.name) + '</a> <span class="mut sm">' + esc(e.employee.empId) + '</span>' + (detail && e.employee.dept ? '<br><span class="mut sm">' + esc(e.employee.dept) + '</span>' : '');
     if (!detail) {
       return '<tr><td class="nm">' + name + '</td>' + e.days.map(function (d, i) {
-        var o = e.info[i], cls = (cellAttr(e, d) ? 'cell ' : '') + (KCLS[o.code] || (o.kind === 'Leave' ? 'k-LV' : '')) + ((e.C || C).off[weekdayOf(d.date)] || (e.C || C).hol[d.date] ? ' off' : '');
+        var o = e.info[i], cls = (cellAttr(e, d) ? 'cell ' : '') + kcls(o) + ((e.C || C).off[weekdayOf(d.date)] || (e.C || C).hol[d.date] ? ' off' : '');
         return '<td class="' + cls + '" title="' + esc(tip(d, o)) + '"' + cellAttr(e, d) + '>' + esc(o.code) + (o.late ? '<sup class="lt">L</sup>' : '') + (o.inTime && !o.outTime && d.date < r.today ? '<sup style="color:var(--bad)">*</sup>' : '') + '</td>';
       }).join('') + sumCells(e.tot, 1, e) + '</tr>';
     }
@@ -1141,13 +1156,13 @@ function drawRegister(r) {
         e.days.map(function (d, i) { var o = e.info[i]; return fn(d, o); }).join('') + (first ? sumCells(e.tot, 5, e) : '') + '</tr>';
     };
     var plain = function (cls, txt, d, o) { return '<td class="' + cls + ((e.C || C).off[weekdayOf(d.date)] || (e.C || C).hol[d.date] ? ' off' : '') + '"' + cellAttr(e, d) + ' title="' + esc(tip(d, o)) + '">' + txt + '</td>'; };
-    return row('Status', function (d, o) { return plain('cell st ' + (KCLS[o.code] || (o.kind === 'Leave' ? 'k-LV' : '')), esc(o.code), d, o); }, true) +
+    return row('Status', function (d, o) { return plain('cell st ' + kcls(o), esc(o.code), d, o); }, true) +
       row('In', function (d, o) { return plain('cell tm' + (o.late ? ' late' : ''), esc(o.inTime), d, o); }) +
       row('Out', function (d, o) { return plain('cell tm' + (o.inTime && !o.outTime && d.date < r.today ? ' miss' : ''), esc(o.outTime || (o.inTime && d.date < r.today ? '?' : '')), d, o); }) +
       row('Work', function (d, o) { return plain('cell tm', o.basic !== null ? hm(o.basic) : '', d, o); }) +
       row('OT', function (d, o) { return plain('cell tm' + (o.ot ? ' ot' : ''), o.ot ? hm(o.ot) : '', d, o); });
   }).join('');
-  var legend = '<div class="legend plain"><span><b class="k-P">P</b>Present</span><span><b class="k-OD">OD</b>On duty (site)</span><span><b class="k-HF">P1/2</b>Half day</span><span><b class="k-HF">WOP</b>Worked on off day</span>' +
+  var legend = '<div class="legend plain"><span><b class="k-P">P</b>Present</span><span><b class="k-OD">OD</b>On duty (site)</span><span><b class="k-HF">P1/2</b>Half day</span><span><b class="k-HF">P/CL</b>Half day worked, half day leave</span><span><b class="k-HF">WOP</b>Worked on off day</span>' +
     lcodes.map(function (k) { return '<span><b class="k-LV">' + esc(k) + '</b>' + esc(r.leaveCodes[k]) + '</span>'; }).join('') +
     '<span><b class="k-A">A</b>Absent</span><span><b class="k-H">HD</b>Holiday</span><span><b class="k-WO">WO</b>Weekly off</span>' +
     '<span>OT = time above ' + R.basicHours + ' h when it is at least ' + R.otMinHours + ' h, otherwise it stays in Work. Click a cell to correct it, click Pen. to enter a penalty.</span></div>';
@@ -1280,7 +1295,7 @@ function statusReport(r, emps) {
       row[1] = cell(label, st(B, { h: 'left', color: '64748B', b: true, fill: 'F8FAFB', top: edge && 'medium' }));
       e.info.forEach(function (o, i) {
         var d = e.days[i], base = st(B, { fill: offFill(d, e) || undefined, top: edge && 'medium' }), v = '', x = null;
-        if (li === 0) { v = o.code; x = CODE_STYLE[o.code] || (o.kind === 'Leave' ? { color: '1D4ED8', fill: 'F3F7FF' } : null); if (x) x = Object.assign({ b: true }, x); else x = { b: true }; }
+        if (li === 0) { v = o.code; x = CODE_STYLE[o.hl ? (o.base === 'A' ? 'A' : o.base ? 'P1/2' : '') : o.code] || (o.kind === 'Leave' ? { color: '1D4ED8', fill: 'F3F7FF' } : null); if (x) x = Object.assign({ b: true }, x); else x = { b: true }; }
         else if (li === 1) { v = o.inTime; if (o.late) x = { fill: 'FFF59D' }; }
         else if (li === 2) { if (o.outTime) v = o.outTime; else if (o.inTime && d.date < r.today) { v = '?'; x = { color: 'B91C1C', b: true }; } }
         else if (li === 3) { if (o.basic !== null) v = hm(o.basic); }
@@ -1300,7 +1315,7 @@ function statusReport(r, emps) {
     for (var k = 0; k < 12; k++) merges.push(XL.col(S0 + k) + top + ':' + XL.col(S0 + k) + (top + 4));
   });
   rows.push([]);
-  var legend = 'P Present · OD On duty (site) · P1/2 Half day · WOP Worked on off day · ' + lcodes.map(function (k) { return k + ' ' + r.leaveCodes[k]; }).join(' · ') +
+  var legend = 'P Present · OD On duty (site) · P1/2 Half day · P/CL Half day worked, half day leave · WOP Worked on off day · ' + lcodes.map(function (k) { return k + ' ' + r.leaveCodes[k]; }).join(' · ') +
     ' · A Absent · HD Holiday · WO Weekly off · Yellow In = late · ? = no check-out. Total days = P + OD + HD + WO + WOP + paid leave + half of ½P - Pen. Food ₹' + R.foodAmount + ' per OT day.';
   rows.push([cell(legend, { sz: 9, color: '475569', wrap: true, v: 'top' })]); merges.push('A' + rows.length + ':' + lastCol + rows.length); heights[rows.length - 1] = 30;
   rows.forEach(function (row) { row.forEach(function (c) { if (c && c.s) { c.s = Object.assign({}, c.s); delete c.s.color; delete c.s.fill; } }); });
@@ -1366,7 +1381,7 @@ function drawLeaves(r) {
         { h: 'Type', v: function (x) { return x.type; } },
         { h: 'From', v: function (x) { return x.from; }, html: function (x) { return dd(x.from); } },
         { h: 'To', v: function (x) { return x.to; }, html: function (x) { return dd(x.to); } },
-        { h: 'Days', v: function (x) { return parseFloat(x.days) || 0; }, html: function (x) { return esc(x.days); }, cls: 'r' },
+        { h: 'Days', v: function (x) { return parseFloat(x.days) || 0; }, html: function (x) { return esc(x.days) + (x.session ? '<div class="mut sm">' + esc(x.session) + '</div>' : ''); }, cls: 'r' },
         { h: 'Reason', v: function (x) { return x.reason; } },
         { h: 'Applied on', v: function (x) { return x.appliedOn; } }
       ].concat([{ h: 'Approvals so far', v: function (x) { return x.approvals || ''; } }])
@@ -1382,8 +1397,8 @@ function drawLeaves(r) {
     $('lvS').onchange = function () { UI.leaveStatus = this.value; drawLeaves(r); };
     $('lvAdd').onclick = function () { markLeave({}); };
     $('lvCsv').onclick = function () {
-      downloadCsv('Leave history', [['LeaveID', 'EmpID', 'Name', 'Department', 'Type', 'From', 'To', 'Days', 'Reason', 'Status', 'AppliedOn', 'DecidedBy', 'Approvals']].concat(r.pending.concat(hist).map(function (x) {
-        return [x.id, x.empId, x.name, x.dept || '', x.type, dd(x.from), dd(x.to), x.days, x.reason, x.status, x.appliedOn, x.decidedBy, x.approvals || ''];
+      downloadCsv('Leave history', [['LeaveID', 'EmpID', 'Name', 'Department', 'Type', 'From', 'To', 'Days', 'Half', 'Reason', 'Status', 'AppliedOn', 'DecidedBy', 'Approvals']].concat(r.pending.concat(hist).map(function (x) {
+        return [x.id, x.empId, x.name, x.dept || '', x.type, dd(x.from), dd(x.to), x.days, x.session || '', x.reason, x.status, x.appliedOn, x.decidedBy, x.approvals || ''];
       })));
     };
     $('view').onclick = function (ev) {
@@ -1392,14 +1407,14 @@ function drawLeaves(r) {
       var le = ev.target.closest('[data-ledit]'); if (le) { markLeave({ leave: r.recent.filter(function (z) { return z.id === le.dataset.ledit; })[0] }); return; }
       var cn = ev.target.closest('[data-cancel]'); if (cn) {
         var y = r.recent.filter(function (z) { return z.id === cn.dataset.cancel; })[0];
-        confirmBox('Cancel leave', 'Cancel <b>' + esc(y.name) + '</b>\'s ' + esc(y.type) + ' from ' + dd(y.from) + ' to ' + dd(y.to) + ' (' + esc(y.days) + ' day(s))? The days go back to the balance and show as absent unless attendance is marked.', 'Cancel leave', function () {
+        confirmBox('Cancel leave', 'Cancel <b>' + esc(y.name) + '</b>\'s ' + esc(y.type) + ' from ' + dd(y.from) + ' to ' + dd(y.to) + ' (' + leaveDays(y) + ')? The days go back to the balance and show as absent unless attendance is marked.', 'Cancel leave', function () {
           return api('adminCancelLeave', { id: y.id }).then(function (d) { return d.message; });
         });
         return;
       }
       var ok = ev.target.closest('[data-ok],[data-no]'); if (!ok) return;
       var id = ok.dataset.ok || ok.dataset.no, decision = ok.dataset.ok ? 'Approved' : 'Rejected', x = r.pending.filter(function (y) { return y.id === id; })[0];
-      confirmBox(decision === 'Approved' ? 'Approve leave' : 'Reject leave', esc(decision === 'Approved' ? 'Approve' : 'Reject') + ' <b>' + esc(x.name) + '</b>\'s ' + esc(x.type) + ' from ' + dd(x.from) + ' to ' + dd(x.to) + ' (' + esc(x.days) + ' day(s))?<br><span class="mut sm">Reason: ' + esc(x.reason) + '</span>', decision === 'Approved' ? 'Approve' : 'Reject', function () {
+      confirmBox(decision === 'Approved' ? 'Approve leave' : 'Reject leave', esc(decision === 'Approved' ? 'Approve' : 'Reject') + ' <b>' + esc(x.name) + '</b>\'s ' + esc(x.type) + ' from ' + dd(x.from) + ' to ' + dd(x.to) + ' (' + leaveDays(x) + ')?<br><span class="mut sm">Reason: ' + esc(x.reason) + '</span>', decision === 'Approved' ? 'Approve' : 'Reject', function () {
         return api('decideLeave', { id: id, decision: decision }).then(function (d) { return d.message; });
       });
       if (decision === 'Approved') $('mSave').classList.replace('red', 'green');
@@ -1424,7 +1439,7 @@ function drawApprovals(r) {
     { h: 'Type', v: function (x) { return x.type; } },
     { h: 'From', v: function (x) { return x.from; }, html: function (x) { return dd(x.from); } },
     { h: 'To', v: function (x) { return x.to; }, html: function (x) { return dd(x.to); } },
-    { h: 'Days', v: function (x) { return parseFloat(x.days) || 0; }, html: function (x) { return esc(x.days); }, cls: 'r' },
+    { h: 'Days', v: function (x) { return parseFloat(x.days) || 0; }, html: function (x) { return esc(x.days) + (x.session ? '<div class="mut sm">' + esc(x.session) + '</div>' : ''); }, cls: 'r' },
     { h: 'Reason', v: function (x) { return x.reason; } }
   ];
   var pend = base.concat([
@@ -1450,7 +1465,7 @@ function drawApprovals(r) {
   $('view').onclick = function (ev) {
     var ok = ev.target.closest('[data-ok],[data-no]'); if (!ok) return;
     var id = ok.dataset.ok || ok.dataset.no, decision = ok.dataset.ok ? 'Approved' : 'Rejected', x = r.pending.filter(function (y) { return y.id === id; })[0];
-    confirmBox(decision === 'Approved' ? 'Approve leave' : 'Reject leave', esc(decision === 'Approved' ? 'Approve' : 'Reject') + ' <b>' + esc(x.name) + '</b>\'s ' + esc(x.type) + ' from ' + dd(x.from) + ' to ' + dd(x.to) + ' (' + esc(x.days) + ' day(s))?<br><span class="mut sm">Reason: ' + esc(x.reason) + '</span>', decision === 'Approved' ? 'Approve' : 'Reject', function () {
+    confirmBox(decision === 'Approved' ? 'Approve leave' : 'Reject leave', esc(decision === 'Approved' ? 'Approve' : 'Reject') + ' <b>' + esc(x.name) + '</b>\'s ' + esc(x.type) + ' from ' + dd(x.from) + ' to ' + dd(x.to) + ' (' + leaveDays(x) + ')?<br><span class="mut sm">Reason: ' + esc(x.reason) + '</span>', decision === 'Approved' ? 'Approve' : 'Reject', function () {
       return api('decideLeave', { id: id, decision: decision }).then(function (d) { return d.message; });
     });
     if (decision === 'Approved') $('mSave').classList.replace('red', 'green');
@@ -1458,27 +1473,39 @@ function drawApprovals(r) {
 }
 
 /* ------------------------------------------------------------ admin marks leave */
+/** "2 day(s)", or "half day, first half". */
+function leaveDays(x) { return x.session ? 'half day, ' + esc(x.session.toLowerCase()) : esc(x.days) + ' day(s)'; }
 /** Records leave for an employee directly: no application, no approval. It is saved as Approved. */
 function markLeave(o) {
   o = o || {};
   var L = o.leave || null;   // editing an existing approved leave
-  var emps = activeEmps().slice().sort(function (a, b) { return a.name.localeCompare(b.name); }), types = S.data.leaveTypes || [];
+  var emps = activeEmps().slice().sort(function (a, b) { return a.name.localeCompare(b.name); }), types = (S.data.leaveTypes || []).slice();
+  // Backend from 2026-12-25: half days, and optional holidays taken as leave.
+  var opt = S.data.optionalType || '', hols = (S.data.holidays || []).filter(function (h) { return h.type === 'Optional'; });
+  if (opt && !types.some(function (t) { return t.type === opt; })) types.push({ type: opt });
   if (!types.length) { toast('Add leave types first (Manage > Leave types)', true); return; }
   if (L) { o.empId = L.empId; o.from = L.from; o.to = L.to; if (!emps.some(function (u) { return u.empId === L.empId; })) emps.push({ empId: L.empId, name: L.name }); }
   var t0 = o.from || today(), verb = L ? 'Save changes' : 'Mark leave';
   var html = (L ? '<p class="mut sm">Change the type, dates or note of this leave. To remove it, use Cancel leave.</p>' : '<p class="mut sm">For leave the employee did not apply for in the app. It is saved as approved straight away and taken from their balance. Weekly offs and holidays inside the dates are not counted.</p>') +
     '<label>Employee</label><select id="mlE"' + (L ? ' disabled' : '') + '>' + (o.empId ? '' : '<option value="">Choose…</option>') + emps.map(function (u) { return '<option value="' + esc(u.empId) + '"' + (u.empId === o.empId ? ' selected' : '') + '>' + esc(u.name) + ' (' + esc(u.empId) + ')</option>'; }).join('') + '</select>' +
     '<label>Leave type</label><select id="mlT">' + types.map(function (t) { return '<option value="' + esc(t.type) + '"' + (L && L.type === t.type ? ' selected' : '') + '>' + esc(t.type) + '</option>'; }).join('') + '</select>' +
-    '<div class="two"><div><label>From</label><input type="date" id="mlF" value="' + esc(t0) + '"></div><div><label>To</label><input type="date" id="mlTo" value="' + esc(o.to || t0) + '"></div></div>' +
+    (opt ? '<div id="mlHolW"><label>Optional holiday</label><select id="mlHol"><option value="">' + (hols.length ? 'Choose…' : 'No optional holidays listed (Manage > Holidays)') + '</option>' + hols.map(function (h) { return '<option value="' + esc(h.date) + '"' + (h.date === t0 ? ' selected' : '') + '>' + esc(h.name) + ' (' + dd(h.date) + ')</option>'; }).join('') + '</select></div>' +
+      '<div id="mlSesW"><label>Duration</label><select id="mlSes">' + [['', 'Full day'], ['First half', 'First half'], ['Second half', 'Second half']].map(function (x) { return '<option value="' + x[0] + '"' + (L && (L.session || '') === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></div>' : '') +
+    '<div class="two" id="mlDates"><div><label id="mlFL">From</label><input type="date" id="mlF" value="' + esc(t0) + '"></div><div id="mlToW"><label>To</label><input type="date" id="mlTo" value="' + esc(o.to || t0) + '"></div></div>' +
     '<label>Reason / note (optional)</label><input id="mlR" maxlength="300" placeholder="e.g. Informed by phone" value="' + esc(L ? L.reason || '' : '') + '">' +
     '<div class="mut sm" id="mlBal" style="margin-top:8px"></div>';
-  var force = false;
+  var force = false, isOpt = function () { return !!opt && val('mlT') === opt; };
   modal(L ? 'Edit leave: ' + L.name : 'Mark leave', html, {
     saveText: verb,
     left: L ? '<button class="btn red" id="mlDel">Cancel leave</button>' : '',
     save: function () {
       var q = { empId: val('mlE'), type: val('mlT'), from: val('mlF'), to: val('mlTo') || val('mlF'), reason: val('mlR'), force: force };
       if (!q.empId) throw new Error('Choose the employee');
+      if (opt) {
+        q.session = isOpt() ? '' : val('mlSes');
+        if (isOpt()) { q.holiday = q.from = q.to = val('mlHol'); if (!q.holiday) throw new Error('Choose the optional holiday'); }
+        else if (q.session) q.to = q.from;
+      }
       if (L) q.id = L.id;
       return api(L ? 'adminEditLeave' : 'adminMarkLeave', q).then(function (d) {
         if (o.back) setTimeout(o.back, 50);
@@ -1504,7 +1531,16 @@ function markLeave(o) {
       if (b) $('mlBal').textContent = ty + ' in ' + r.year + ': ' + (b.remaining === null ? 'no limit' : b.remaining + ' / ' + balTotal(b) + ' day(s) left') + ' (used ' + b.used + (b.pending ? ', ' + b.pending + ' pending' : '') + (L ? ', including this leave' : '') + ').';
     }).catch(function () {});
   };
-  $('mlE').onchange = showBal; $('mlT').onchange = showBal;
+  var showParts = function () {
+    if (!opt) return;
+    var ses = !isOpt() && val('mlSes');
+    $('mlHolW').style.display = isOpt() ? '' : 'none';
+    $('mlSesW').style.display = $('mlDates').style.display = isOpt() ? 'none' : '';
+    $('mlToW').style.display = ses ? 'none' : ''; $('mlFL').textContent = ses ? 'Date' : 'From';
+  };
+  showParts();
+  if (opt) { $('mlSes').onchange = function () { showParts(); showBal(); }; $('mlHol').onchange = showBal; }
+  $('mlE').onchange = showBal; $('mlT').onchange = function () { showParts(); showBal(); };
   $('mlF').onchange = function () { if (!val('mlTo') || val('mlTo') < val('mlF')) $('mlTo').value = val('mlF'); force = false; };
   $('mlTo').onchange = function () { force = false; };
   showBal();
@@ -2209,8 +2245,6 @@ function editEmployee(e, fill, added) {
   var isHod = !!(e.dept && (e.hodOf || []).some(function (x) { return x.toLowerCase() === e.dept.toLowerCase(); }));
   var hasWo = (S.data.employees || []).some(function (x) { return x.weeklyOff !== undefined; }), coWo = (S.data.settings || {}).WeeklyOff || '';
   var DF = S.data.defaults || null, hasShift = !!DF;
-  var hasHg = (S.data.employees || []).some(function (x) { return x.holidayGroup !== undefined; }), hgs = {};
-  (S.data.employees || []).forEach(function (x) { String(x.holidayGroup || '').split(',').forEach(function (g) { g = g.trim(); if (g) hgs[g] = 1; }); });   // backend v17+: every employee has their own shift and weekly off
   if (hasShift && isNew) { e.weeklyOff = DF.weeklyOff; e.shiftStart = DF.shiftStart; e.shiftEnd = DF.shiftEnd; }
   var ownWo = (e.weeklyOff && e.weeklyOff !== 'None' ? e.weeklyOff : hasShift ? '' : coWo).split(',').map(function (x) { return x.trim(); });
   var hasNo = hasEmpNo();
@@ -2230,7 +2264,6 @@ function editEmployee(e, fill, added) {
       '<div class="hint">Late = check-in after shift start + ' + esc((S.data.settings || {}).LateGraceMinutes || 0) + ' grace minutes. Time beyond the shift length counts towards OT in the register.</div>' +
       '<label>Weekly off</label><div class="chips" id="eWo">' + ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(function (d) {
         return '<button type="button" data-d="' + d + '" class="' + (ownWo.indexOf(d) >= 0 ? 'on' : '') + '">' + d + '</button>'; }).join('') + '</div><div class="hint">Pick none if the employee has no weekly off. Used for attendance, the register, leave days, rating and salary paid days.</div>' : '') +
-    (hasHg ? '<label>Holiday group (optional)</label><input id="eHg" list="hgList" maxlength="80" value="' + esc(e.holidayGroup || '') + '" placeholder="e.g. Factory staff"><datalist id="hgList">' + Object.keys(hgs).map(function (g) { return '<option value="' + esc(g) + '">'; }).join('') + '</datalist><div class="hint">Optional holidays (Holidays page) can be given to a group, e.g. a local festival for Factory staff.</div>' : '') +
     (hasWo && !hasShift ? '<label>Weekly off</label><select id="eWoM" style="max-width:340px"><option value="">Company weekly off (' + esc(coWo || 'none') + ')</option><option value="own"' + (e.weeklyOff && e.weeklyOff !== 'None' ? ' selected' : '') + '>Own weekly off day(s)</option><option value="None"' + (e.weeklyOff === 'None' ? ' selected' : '') + '>No weekly off (works all 7 days)</option></select>' +
       '<div class="chips" id="eWo" style="margin-top:6px">' + ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(function (d) {
         return '<button type="button" data-d="' + d + '" class="' + (ownWo.indexOf(d) >= 0 ? 'on' : '') + '">' + d + '</button>'; }).join('') + '</div><div class="hint">Used for this employee\'s attendance, register, leave days, rating and salary paid days.</div>' : '') +
@@ -2240,7 +2273,6 @@ function editEmployee(e, fill, added) {
     save: function () {
       var q = { isNew: isNew, empId: val('eId'), name: val('eName'), dept: val('eDept'), join: val('eJoin'), role: val('eRole'), active: val('eAct') === 'Y', pin: val('ePin') };
       if (hasOrg) { q.designation = val('eDesig'); q.isHod = val('eHod') === 'Y'; q.accountant = val('eAcc') === 'Y'; q.hr = val('eHr') === 'Y'; }
-      if (hasHg) q.holidayGroup = val('eHg');
       if (hasNo) { q.empNo = val('eNo'); q.bioId = val('eBio'); }
       if (hasShift) {
         q.shiftStart = val('eSs'); q.shiftEnd = val('eSe');
@@ -2358,12 +2390,12 @@ RENDER.holidays = function () {
       { h: 'Day', v: function (h) { return dayOf(h.date); } },
       { h: 'Holiday', v: function (h) { return h.name; } },
       { h: 'Type', v: function (h) { return h.type || 'Normal'; }, html: function (h) { return h.type === 'Optional' ? '<span class="tag info">Optional</span>' : 'Normal (everyone)'; } },
-      { h: 'For', v: function (h) { return h.for || ''; }, html: function (h) { return h.type === 'Optional' ? esc(holForText(h.for)) : '<span class="mut">All employees</span>'; } },
+      { h: 'For', v: function (h) { return holForText(h); }, html: function (h) { return '<span class="mut">' + esc(holForText(h)) + '</span>'; } },
       { h: '', cls: 'act', html: function (h) { return '<button class="btn red sm" data-del="' + h.date + '">Delete</button><button class="btn sm" data-edit="' + h.date + '">Edit</button>'; } }
     ], list, 'No holidays listed for ' + y) + '<p class="mut sm">' + list.length + ' holiday(s) in ' + y + '.</p>';
   $('hY').onchange = function () { UI.holYear = this.value; RENDER.holidays(); };
   $('hAdd').onclick = function () { editHoliday(null); };
-  $('hCsv').onclick = function () { downloadCsv('Holidays ' + y, [['Date', 'Day', 'Name', 'Type', 'For']].concat(list.map(function (h) { return [dd(h.date), dayOf(h.date), h.name, h.type || 'Normal', h.type === 'Optional' ? holForText(h.for) : 'All employees']; }))); };
+  $('hCsv').onclick = function () { downloadCsv('Holidays ' + y, [['Date', 'Day', 'Name', 'Type', 'For']].concat(list.map(function (h) { return [dd(h.date), dayOf(h.date), h.name, h.type || 'Normal', holForText(h)]; }))); };
   $('view').onclick = function (ev) {
     var b = ev.target.closest('[data-edit]'); if (b) { editHoliday(list.filter(function (h) { return h.date === b.dataset.edit; })[0]); return; }
     var d = ev.target.closest('[data-del]'); if (d) confirmBox('Delete holiday', 'Delete the holiday on <b>' + dd(d.dataset.del) + '</b>?', 'Delete', function () {
@@ -2371,39 +2403,23 @@ RENDER.holidays = function () {
     });
   };
 };
-/** Who an optional holiday is for, as readable text: groups, departments and employee names. */
-function holForText(v) {
+/** Who gets a holiday. Optional holidays are taken by leave application; older ones were given to chosen people. */
+function holForText(h) {
+  if (h.type !== 'Optional') return 'All employees';
+  if (!h.for || h.date >= '2026-12-26') return 'Employees who apply for it';
   var byId = {}; (S.data.employees || []).forEach(function (e) { byId[e.empId.toLowerCase()] = e.name; });
-  return String(v || '').split(',').map(function (x) { x = x.trim(); return byId[x.toLowerCase()] ? byId[x.toLowerCase()] + ' (' + x + ')' : x; }).filter(Boolean).join(', ');
+  return h.for.split(',').map(function (x) { x = x.trim(); return byId[x.toLowerCase()] ? byId[x.toLowerCase()] + ' (' + x + ')' : x; }).filter(Boolean).join(', ');
 }
 function editHoliday(h) {
   var isNew = !h; h = h || {};
-  var typed = (S.data.holidays || []).some(function (x) { return x.type !== undefined; });
-  var sel = {}; String(h.for || '').split(',').forEach(function (x) { x = x.trim().toLowerCase(); if (x) sel[x] = 1; });
-  var groups = {}, depts = {};
-  (S.data.employees || []).forEach(function (e) {
-    String(e.holidayGroup || '').split(',').forEach(function (g) { g = g.trim(); if (g) groups[g] = (groups[g] || 0) + (e.active ? 1 : 0); });
-    if (e.dept) depts[e.dept] = (depts[e.dept] || 0) + (e.active ? 1 : 0);
-  });
-  var box = function (val, label) { return '<label style="display:flex;gap:6px;align-items:center;margin:2px 0;font-weight:normal"><input type="checkbox" data-for="' + esc(val) + '"' + (sel[val.toLowerCase()] ? ' checked' : '') + '> ' + esc(label) + '</label>'; };
-  var pick = '<div id="hForBox" style="max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:4px">' +
-    (Object.keys(groups).length ? '<div class="mut sm"><b>Holiday groups</b> (set on each employee)</div>' + Object.keys(groups).sort().map(function (g) { return box(g, g + ' (' + groups[g] + ')'); }).join('') : '<div class="mut sm">No holiday groups yet. Set one (e.g. Factory staff) under Employees > Edit > Holiday group.</div>') +
-    '<div class="mut sm" style="margin-top:8px"><b>Departments</b></div>' + Object.keys(depts).sort().map(function (d) { return box(d, d + ' (' + depts[d] + ')'); }).join('') +
-    '<div class="mut sm" style="margin-top:8px"><b>Employees</b></div>' + activeEmps().slice().sort(function (a, b) { return a.name.localeCompare(b.name); }).map(function (e) { return box(e.empId, e.name + ' (' + e.empId + ')'); }).join('') + '</div>';
   modal(isNew ? 'Add holiday' : 'Edit holiday', '<label>Date</label><input type="date" id="hD" value="' + esc(h.date || '') + '"><label>Name</label><input id="hN" value="' + esc(h.name || '') + '" placeholder="e.g. Onam">' +
-    (typed ? '<label>Type</label><select id="hTy"><option value="Normal">Normal holiday (everyone)</option><option value="Optional"' + (h.type === 'Optional' ? ' selected' : '') + '>Optional holiday (only the employees chosen below)</option></select>' +
-      '<div id="hForW"><label>Holiday for</label>' + pick + '<div class="hint">Everyone else works normally that day.</div></div>' : ''), {
+    '<label>Type</label><select id="hTy"><option value="Normal">Normal holiday (everyone)</option><option value="Optional"' + (h.type === 'Optional' ? ' selected' : '') + '>Optional holiday (by leave application)</option></select>' +
+    '<div class="hint" id="hHint">It is a working day. Employees who want it choose it under Apply for leave in the staff app, and it goes through the usual approvals.</div>', {
     save: function () {
-      var q = { origDate: h.date || '', date: val('hD'), name: val('hN') };
-      if (typed) {
-        q.type = val('hTy');
-        q['for'] = q.type === 'Optional' ? [].map.call($('hForBox').querySelectorAll('input:checked'), function (x) { return x.dataset.for; }).join(',') : '';
-        if (q.type === 'Optional' && !q['for']) throw new Error('Choose who gets this optional holiday');
-      }
-      return api('saveHoliday', q).then(function (d) { return d.message; });
+      return api('saveHoliday', { origDate: h.date || '', date: val('hD'), name: val('hN'), type: val('hTy') }).then(function (d) { return d.message; });
     }
   });
-  if (typed) { var sh = function () { $('hForW').style.display = val('hTy') === 'Optional' ? '' : 'none'; }; $('hTy').onchange = sh; sh(); }
+  var sh = function () { $('hHint').style.display = val('hTy') === 'Optional' ? '' : 'none'; }; $('hTy').onchange = sh; sh();
 }
 
 /* ------------------------------------------------------------ leave types */
@@ -2507,6 +2523,7 @@ function rateLoad(months) {
 function rateDay(d, o, C) {
   var off = !!C.off[weekdayOf(d.date)] || !!C.hol[d.date];
   var c = o.code;
+  if (o.hl) return o.base === 'A' ? 'AL' : o.base ? 'HL' : o.hl.length > 1 ? 'LL' : '';   // half-day leave: not counted as a half day, late or absence
   if (c === 'P') return 'P';
   if (c === 'OD') return 'OD';
   if (c === 'P1/2') return 'H';
@@ -2535,7 +2552,7 @@ function rateEmployee(emp, months, cfg, C, pen, rb) {
     if (!e) return;
     e.days.forEach(function (d, i) { if (d.date <= r.today) days.push({ d: d, o: e.info[i], m: r.month, st: rateDay(d, e.info[i], C) }); });
   });
-  var worked = function (s) { return s === 'P' || s === 'OD' || s === 'H' || s === 'X' || s === 'XH' || s === 'L' || s === 'LOP'; };
+  var worked = function (s) { return s === 'P' || s === 'OD' || s === 'H' || s === 'X' || s === 'XH' || s === 'L' || s === 'LOP' || s === 'HL' || s === 'AL' || s === 'LL'; };
   var first = null, last = null;
   days.forEach(function (x) { if (worked(x.st)) { if (!first) first = x.d.date; last = x.d.date; } });
   if (!first) return null;
@@ -2547,7 +2564,11 @@ function rateEmployee(emp, months, cfg, C, pen, rb) {
     var s = x.st, o = x.o, M = mon(x.m), a = mins(o.inTime), b = mins(o.outTime), hasOut = b >= 0;
     var past = x.d.date < today();
     if (o.ot) { t.ot += o.ot / 60; M.ot += o.ot / 60; }
-    if (s === 'P' || s === 'OD' || s === 'H' || s === 'A' || s === 'L' || s === 'LOP') M.work++;
+    if (s === 'P' || s === 'OD' || s === 'H' || s === 'A' || s === 'L' || s === 'LOP' || s === 'HL' || s === 'AL' || s === 'LL') M.work++;
+    if (s === 'HL' || s === 'AL' || s === 'LL') {
+      if (o.base === 'P') t.P += 0.5; else if (o.base === 'OD') { t.OD += 0.5; M.OD += 0.5; } else if (o.base === 'A') { t.A += 0.5; M.A += 0.5; }
+      o.hl.forEach(function (c) { if (c === 'LOP') { t.LOP += 0.5; M.LOP = (M.LOP || 0) + 0.5; } else { t.L += 0.5; t.leave[c] = (t.leave[c] || 0) + 0.5; } });
+    }
     if (s === 'P') t.P++; else if (s === 'OD') { t.OD++; M.OD++; } else if (s === 'H') { t.H++; M.H++; }
     else if (s === 'X') { t.X++; M.X++; if (x.d.mode === 'Site') t.odOff++; } else if (s === 'XH') { t.X += 0.5; M.X += 0.5; if (x.d.mode === 'Site') t.odOff += 0.5; }
     else if (s === 'LOP') { t.LOP++; M.LOP = (M.LOP || 0) + 1; }
