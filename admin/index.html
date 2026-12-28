@@ -286,6 +286,8 @@ function pad(n) { return (n < 10 ? '0' : '') + n; }
 function dd(iso) { var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? m[3] + '-' + m[2] + '-' + m[1].slice(2) : String(iso || ''); }
 function monthName(m) { var p = String(m).split('-'); return ['January','February','March','April','May','June','July','August','September','October','November','December'][+p[1] - 1] + ' ' + p[0]; }
 function localToday() { var d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+/** Company year = financial year, 1 April to 31 March. fyOf('2026-12-28') -> { label: '2026-27', start: '2026-04-01', end: '2027-03-31' }. */
+function fyOf(iso) { var y = +String(iso).slice(0, 4), m = +String(iso).slice(5, 7); if (m && m < 4) y--; return { label: y + '-' + String(y + 1).slice(2), start: y + '-04-01', end: (y + 1) + '-03-31' }; }
 function today() { return (S.data && S.data.today) || localToday(); }
 function addMonths(m, n) { var p = m.split('-'), d = new Date(+p[0], +p[1] - 1 + n, 1); return d.getFullYear() + '-' + pad(d.getMonth() + 1); }
 
@@ -1607,7 +1609,7 @@ function editBalances(empId) {
 }
 RENDER.balances = function () {
   var types = S.data.leaveTypes || [], emps = activeEmps();
-  $('view').innerHTML = '<p class="mut">Remaining leave for ' + today().slice(0, 4) + '. Loading ' + emps.length + ' employees…</p>';
+  $('view').innerHTML = '<p class="mut">Remaining leave for ' + fyOf(today()).label + ' (April to March). Loading ' + emps.length + ' employees…</p>';
   return pool(emps, 4, function (u) { return api('adminBalances', { empId: u.empId }).catch(function () { return null; }); }).then(function (all) { drawBalances(all, types); });
 };
 function drawBalances(all, types) {
@@ -1626,10 +1628,10 @@ function drawBalances(all, types) {
       };
     })).concat([{ h: '', cls: 'act', html: function (r) { return '<button class="btn ghost sm" data-edit="' + esc(r.employee.empId) + '">Edit</button>'; } }]);
     $('view').innerHTML = '<div class="bar"><div class="f"><label>Search</label><input id="bQ" value="' + esc(UI.q) + '" placeholder="Name, ID, dept"></div><span class="sp"></span><button class="btn ghost" id="bCsv">Export Excel</button></div>' +
-      '<p class="mut" style="margin:0 0 10px">Remaining days for ' + (list[0] ? list[0].year : today().slice(0, 4)) + ' (remaining / allowed). Click Edit to set an employee\'s remaining days.</p>' + table('bTable', cols, list, 'No employees');
+      '<p class="mut" style="margin:0 0 10px">Remaining days for ' + (list[0] ? list[0].year : fyOf(today()).label) + ', April to March (remaining / allowed). Click Edit to set an employee\'s remaining days.</p>' + table('bTable', cols, list, 'No employees');
     searchBox('bQ', function () { drawBalances(all, types); });
     $('bCsv').onclick = function () {
-      downloadCsv('Leave balances', [['EmpID', 'Name', 'Department'].concat([].concat.apply([], types.map(function (t) { return [t.type + ' allowed', t.type + ' used', t.type + ' pending', t.type + ' remaining']; })))].concat(list.map(function (r) {
+      downloadCsv('Leave balances ' + (list[0] ? list[0].year : fyOf(today()).label), [['EmpID', 'Name', 'Department'].concat([].concat.apply([], types.map(function (t) { return [t.type + ' allowed', t.type + ' used', t.type + ' pending', t.type + ' remaining']; })))].concat(list.map(function (r) {
         return [r.employee.empId, r.employee.name, r.employee.dept].concat([].concat.apply([], types.map(function (t) {
           var b = r.balance.filter(function (x) { return x.type === t.type; })[0] || {};
           return [b.remaining === null ? 'No limit' : b.perYear, b.used, b.pending, b.remaining === null ? '' : b.remaining];
@@ -2378,12 +2380,14 @@ function editLocation(l) {
 
 /* ------------------------------------------------------------ holidays */
 RENDER.holidays = function () {
-  var y = UI.holYear || today().slice(0, 4), all = S.data.holidays || [];
-  var years = {}; all.forEach(function (h) { years[h.date.slice(0, 4)] = 1; }); years[today().slice(0, 4)] = 1; years[+today().slice(0, 4) + 1] = 1;
-  var list = all.filter(function (h) { return h.date.slice(0, 4) === String(y); });
+  // Holidays are listed by financial year (April to March), e.g. 2026-27.
+  var cur = fyOf(today()), y = UI.holYear || cur.label, all = S.data.holidays || [];
+  var years = {}; all.forEach(function (h) { years[fyOf(h.date).label] = 1; }); years[cur.label] = 1; years[fyOf(cur.end.slice(0, 4) + '-04-01').label] = 1;
+  var fy = fyOf(String(y).slice(0, 4) + '-04-01');
+  var list = all.filter(function (h) { return h.date >= fy.start && h.date <= fy.end; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
   var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   var dayOf = function (d) { var p = d.split('-'); return DAYS[new Date(+p[0], +p[1] - 1, +p[2]).getDay()]; };
-  $('view').innerHTML = '<div class="bar"><div class="f"><label>Year</label><select id="hY">' + Object.keys(years).sort().map(function (k) { return '<option' + (k === String(y) ? ' selected' : '') + '>' + k + '</option>'; }).join('') + '</select></div>' +
+  $('view').innerHTML = '<div class="bar"><div class="f"><label>Year (April to March)</label><select id="hY">' + Object.keys(years).sort().map(function (k) { return '<option' + (k === String(y) ? ' selected' : '') + '>' + k + '</option>'; }).join('') + '</select></div>' +
     '<span class="mut" style="margin-bottom:8px">Weekly off: ' + esc(S.data.settings.WeeklyOff || '-') + '</span><span class="sp"></span><button class="btn ghost" id="hCsv">Export Excel</button><button class="btn" id="hAdd">+ Add holiday</button></div>' +
     table('hT', [
       { h: 'Date', v: function (h) { return h.date; }, html: function (h) { return dd(h.date); } },
