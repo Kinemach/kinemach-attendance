@@ -227,6 +227,8 @@ function fail(e) { toast(e.message || String(e), true); }
    Returns a then-able whose success callback may run twice (cached copy, then fresh data). */
 var MEM = {}, GEN = 0, SWR_NO_HIT = false;   // SWR_NO_HIT: skip drawing the saved copy (quiet re-check)
 function memKey(action, data) { return 'swr1|' + (S.user ? S.user.empId : '') + '|' + localDay() + '|' + action + '|' + JSON.stringify(data || {}); }
+/** Company year = financial year, April to March: fyLabel('2026-12-28') -> '2026-27'. */
+function fyLabel(iso) { var y = +String(iso).slice(0, 4); if (+String(iso).slice(5, 7) < 4) y--; return y + '-' + String(y + 1).slice(2); }
 function localDay() { var d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
 function memGet(key) {
   if (MEM[key]) return MEM[key];
@@ -484,7 +486,7 @@ function drawHome() {
   if (!isAdm() && h.approvals) html += '<div class="card row" id="apprCard"><div class="grow"><b>' + h.approvals + ' leave request(s)</b><div class="mut sm">waiting for your decision' + (h.approvalsForMe && h.approvalsForMe < h.approvals ? ' (' + h.approvalsForMe + ' sent to you)' : '') + '</div></div><span class="tag warn">Review</span></div>';
   if (isAdm() && h.pendingLeaves) html += '<div class="card row" id="pendCard"><div class="grow"><b>' + h.pendingLeaves + ' leave request(s)</b><div class="mut sm">waiting for your approval</div></div><span class="tag warn">Review</span></div>';
 
-  html += '<div class="card"><h3>Leave balance ' + h.date.slice(0, 4) + '</h3>' + balanceHtml(h.balance) + '</div>';
+  html += '<div class="card"><h3>Leave balance ' + fyLabel(h.date) + '</h3>' + balanceHtml(h.balance) + '</div>';
   if (h.nextHolidays.length) {
     html += '<div class="card"><h3>Upcoming holidays</h3><div class="list">' + h.nextHolidays.map(function (x) {
       return '<div class="row"><div class="grow"><b>' + esc(x.name) + '</b><div class="mut sm">' + esc(x.day) + '</div></div><span>' + niceDate(x.date) + '</span></div>';
