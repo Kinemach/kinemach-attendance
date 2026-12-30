@@ -288,6 +288,10 @@ function monthName(m) { var p = String(m).split('-'); return ['January','Februar
 function localToday() { var d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
 /** Company year = financial year, 1 April to 31 March. fyOf('2026-12-28') -> { label: '2026-27', start: '2026-04-01', end: '2027-03-31' }. */
 function fyOf(iso) { var y = +String(iso).slice(0, 4), m = +String(iso).slice(5, 7); if (m && m < 4) y--; return { label: y + '-' + String(y + 1).slice(2), start: y + '-04-01', end: (y + 1) + '-03-31' }; }
+/** The day after an ISO date. */
+function nextDay(iso) { var p = iso.split('-'), d = new Date(+p[0], +p[1] - 1, +p[2] + 1); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+/** "(31-12-26)" after a check-out time that was on the next day. */
+function outDay(x) { return x.outTime && x.outDate && x.outDate !== x.date ? ' <span class="sm mut">(' + dd(x.outDate) + ')</span>' : ''; }
 function today() { return (S.data && S.data.today) || localToday(); }
 function addMonths(m, n) { var p = m.split('-'), d = new Date(+p[0], +p[1] - 1 + n, 1); return d.getFullYear() + '-' + pad(d.getMonth() + 1); }
 
@@ -296,7 +300,7 @@ function busy(on) { busyCount += on ? 1 : -1; $('busy').classList.toggle('hide',
 var toastTimer;
 function toast(msg, bad) {
   var t = $('toast'); t.textContent = msg; t.className = bad ? 'bad' : '';
-  clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.className = 'hide'; }, bad ? 6000 : 3000);
+  clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.className = 'hide'; }, Math.max(bad ? 6000 : 3000, String(msg).length * 80));
 }
 
 /* ------------------------------------------------------------ backend */
@@ -850,7 +854,7 @@ function drawToday(r) {
         { h: 'State', v: function (x) { return x.state; }, html: function (x) { return stateTag(x.state); } },
         { h: 'Status', v: function (x) { return x.status || ''; }, html: function (x) { return x.state === 'Leave' ? esc(x.status) : statusTag(x.status) + (x.leave ? ' <span class="sm mut">' + esc(x.leave) + '</span>' : ''); } },
         { h: 'In', v: function (x) { return x.inTime || ''; } },
-        { h: 'Out', v: function (x) { return x.outTime || ''; } },
+        { h: 'Out', v: function (x) { return x.outTime || ''; }, html: function (x) { return esc(x.outTime || '') + outDay(x); } },
         { h: 'Hours', v: function (x) { return parseFloat(x.hours) || 0; }, html: function (x) { return esc(x.hours || ''); }, cls: 'r' },
         { h: 'Mode', v: function (x) { return x.mode || ''; } },
         { h: 'Place', v: function (x) { return x.place || ''; } },
@@ -872,7 +876,7 @@ function drawToday(r) {
         return [dd(r.date), x.empId, x.name, x.dept, x.state, x.state !== 'Leave' && x.leave ? [x.status, x.leave].filter(Boolean).join(', ') : x.status, x.inTime, x.outTime, x.hours, x.mode, x.place, showRemarks(x.remarks)];
       })));
     };
-    wireRowLinks(function (empId) { var x = r.rows.filter(function (y) { return y.empId === empId; })[0]; editAttendance({ empId: empId, date: r.date, inTime: x.inTime, outTime: x.outTime, place: x.place, exists: !!x.inTime }); });
+    wireRowLinks(function (empId) { var x = r.rows.filter(function (y) { return y.empId === empId; })[0]; editAttendance({ empId: empId, date: r.date, inTime: x.inTime, outTime: x.outTime, outDate: x.outDate, place: x.place, exists: !!x.inTime }); });
     var rowClick = $('view').onclick;
     $('view').onclick = function (ev) {
       var m = ev.target.closest('[data-mlv]'); if (m) { markLeave({ empId: m.dataset.mlv, from: r.date, to: r.date }); return; }
@@ -901,21 +905,28 @@ function wireRowLinks(onEdit) {
 /* ------------------------------------------------------------ add / correct attendance */
 function editAttendance(o) {
   o = o || {};
-  var html = '<div class="two"><div><label>Employee</label><select id="aEmp"' + (o.empId ? ' disabled' : '') + '>' + (o.empId ? '' : '<option value="">Choose…</option>') + empOptions(o.empId) + '</select></div>' +
-    '<div><label>Date</label><input type="date" id="aDate" value="' + (o.date || today()) + '" max="' + today() + '"' + (o.exists ? ' readonly' : '') + '></div>' +
+  var inDate = o.date || today(), outDate = !o.outTime ? inDate : o.outDate || (o.inTime && o.outTime < o.inTime ? nextDay(inDate) : inDate);
+  var html = '<label>Employee</label><select id="aEmp"' + (o.empId ? ' disabled' : '') + '>' + (o.empId ? '' : '<option value="">Choose…</option>') + empOptions(o.empId) + '</select><div class="two">' +
+    '<div><label>Check-in date</label><input type="date" id="aDate" value="' + inDate + '" max="' + today() + '"' + (o.exists ? ' readonly' : '') + '></div>' +
     '<div><label>Check-in time</label><input type="time" id="aIn" value="' + esc(o.inTime || '') + '"></div>' +
+    '<div><label>Check-out date</label><input type="date" id="aOutDate" value="' + outDate + '" min="' + inDate + '" max="' + today() + '"></div>' +
     '<div><label>Check-out time</label><input type="time" id="aOut" value="' + esc(o.outTime || '') + '"></div></div>' +
     (o.exists ? '' : '<label>Place (for a new record)</label><input id="aPlace" placeholder="Manual entry" value="' + esc(o.place || '') + '">') +
-    '<div class="hint">Late / Half Day and hours are worked out from the times and your settings. The record is marked "' + (o.exists ? 'Edited' : 'Added') + ' by ' + esc(S.user.name) + '". Leave check-out empty if the person has not left yet.</div>';
+    '<div class="hint">Late / Half Day and hours are worked out from the times and your settings. The record is marked "' + (o.exists ? 'Edited' : 'Added') + ' by ' + esc(S.user.name) + '". Leave the check-out time empty if the person has not left yet. If they left after midnight, set the check-out date to the next day: all the hours count on the check-in date.</div>';
   if (o.empId && !activeEmps().some(function (e) { return e.empId === o.empId; })) html = html.replace('</select>', '<option selected value="' + esc(o.empId) + '">' + esc(o.empId) + '</option></select>');
   modal(o.exists ? 'Correct attendance' : 'Add attendance', html, {
     left: o.exists ? '<button class="btn red" id="aDel">Delete record</button>' : '<button class="btn ghost" id="aLv" title="The person was on leave: record leave instead of attendance">Mark leave instead</button><button class="btn ghost" id="aOd" title="The person was on duty outside the office">Mark OD instead</button>',
     save: function () {
       var emp = o.empId || val('aEmp');
       if (!emp) throw new Error('Choose the employee');
-      return api('saveAttendance', { empId: emp, date: val('aDate'), inTime: val('aIn'), outTime: val('aOut'), place: val('aPlace') }).then(function (d) { return d.message; });
+      return api('saveAttendance', { empId: emp, date: val('aDate'), inTime: val('aIn'), outDate: val('aOutDate'), outTime: val('aOut'), place: val('aPlace') }).then(function (d) { return d.message; });
     }
   });
+  $('aDate').onchange = function () {   // the check-out date follows the check-in date (same day, or next day if it was)
+    if (!this.value) return;
+    var next = val('aOutDate') > inDate;
+    inDate = this.value; $('aOutDate').min = inDate; $('aOutDate').value = next && inDate < today() ? nextDay(inDate) : inDate;
+  };
   if (!o.exists) $('aLv').onclick = function () { markLeave({ empId: o.empId || val('aEmp'), from: val('aDate') || o.date, to: val('aDate') || o.date }); };
   if (!o.exists) $('aOd').onclick = function () { markOD({ empId: o.empId || val('aEmp'), from: val('aDate') || o.date, to: val('aDate') || o.date }); };
   if (o.exists) $('aDel').onclick = function () {
@@ -939,7 +950,7 @@ function employeeMonth(empId, month) {
       '<div class="tw" style="max-height:50vh"><table class="t"><thead><tr><th>Date</th><th>Day</th><th>Status</th><th>In</th><th>Out</th><th class="r">Hours</th><th>Place</th><th></th></tr></thead><tbody>' +
       r.days.map(function (x) {
         var canEdit = x.date <= r.today && x.kind !== '-';
-        return '<tr><td>' + dd(x.date) + '</td><td>' + x.day + '</td><td>' + kindTag(x.kind) + (x.note ? ' <span class="sm mut">' + esc(x.note) + '</span>' : '') + '</td><td>' + esc(x.inTime || '') + '</td><td>' + esc(x.outTime || '') + '</td><td class="r">' + esc(x.hours || '') + '</td><td>' + esc(x.place || '') + '</td>' +
+        return '<tr><td>' + dd(x.date) + '</td><td>' + x.day + '</td><td>' + kindTag(x.kind) + (x.note ? ' <span class="sm mut">' + esc(x.note) + '</span>' : '') + '</td><td>' + esc(x.inTime || '') + '</td><td>' + esc(x.outTime || '') + outDay(x) + '</td><td class="r">' + esc(x.hours || '') + '</td><td>' + esc(x.place || '') + '</td>' +
           '<td class="act">' + (canEdit && !x.inTime && (x.kind === 'Absent' || x.kind === 'Not marked') ? '<button class="btn ghost sm" data-lv="' + x.date + '" title="Mark leave for this day">Leave</button><button class="btn ghost sm" data-od="' + x.date + '" title="Mark on duty (OD) for this day">OD</button>' : '') + (x.kind === 'Leave' || x.half ? '<button class="btn ghost sm" data-elv="' + x.date + '" title="Change or cancel this leave">Edit leave</button>' : '') + (canEdit ? '<button class="btn ghost sm" data-d="' + x.date + '">' + (x.inTime ? 'Edit' : 'Add') + '</button>' : '') + '</td></tr>';
       }).join('') + '</tbody></table></div>';
     modal(r.employee.name + ' (' + r.employee.empId + ')' + (r.employee.dept ? ' · ' + r.employee.dept : ''), html, { wide: true, noFocus: true });
@@ -958,7 +969,7 @@ function employeeMonth(empId, month) {
       b.onclick = function () { markLeave({ empId: empId, from: b.dataset.lv, to: b.dataset.lv, back: function () { employeeMonth(empId, r.month); } }); };
     });
     $('modal').querySelectorAll('[data-d]').forEach(function (b) {
-      b.onclick = function () { var x = r.days.filter(function (y) { return y.date === b.dataset.d; })[0]; editAttendance({ empId: empId, date: x.date, inTime: x.inTime, outTime: x.outTime, place: x.place, exists: !!x.inTime }); };
+      b.onclick = function () { var x = r.days.filter(function (y) { return y.date === b.dataset.d; })[0]; editAttendance({ empId: empId, date: x.date, inTime: x.inTime, outTime: x.outTime, outDate: x.outDate, place: x.place, exists: !!x.inTime }); };
     });
   }).catch(function (e) { toast(e.message, true); });
 }
@@ -1189,7 +1200,7 @@ function drawRegister(r) {
     var c = ev.target.closest('[data-cell]'); if (!c) return;
     var p = c.dataset.cell.split('|'), e = r.employees.filter(function (x) { return x.employee.empId === p[0]; })[0];
     var d = e.days.filter(function (x) { return x.date === p[1]; })[0];
-    editAttendance({ empId: p[0], date: d.date, inTime: d.inTime, outTime: d.outTime, place: d.place, exists: !!d.inTime });
+    editAttendance({ empId: p[0], date: d.date, inTime: d.inTime, outTime: d.outTime, outDate: d.outDate, place: d.place, exists: !!d.inTime });
   };
 }
 
@@ -1363,7 +1374,7 @@ RENDER.records = function () {
     };
     wireRowLinks(function (key) {
       var p = key.split('|'), x = r.rows.filter(function (y) { return y.empId === p[0] && y.date === p[1]; })[0];
-      editAttendance({ empId: x.empId, date: x.date, inTime: x.inTime, outTime: x.outTime, exists: true });
+      editAttendance({ empId: x.empId, date: x.date, inTime: x.inTime, outTime: x.outTime, outDate: x.outDate, exists: true });
     });
   }).catch(function (e) { $('lOut').innerHTML = '<div class="note">' + esc(isOld(e) ? OLD_MSG : e.message) + '</div>'; });
 };
