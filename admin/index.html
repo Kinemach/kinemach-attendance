@@ -947,7 +947,7 @@ function employeeMonth(empId, month) {
       return '<span class="tag ' + (c || '') + '">' + esc(k) + '</span>';
     };
     var html = '<div class="bar" style="margin-top:12px"><button class="btn ghost sm" id="emPrev">◀</button><b>' + monthName(r.month) + '</b><button class="btn ghost sm" id="emNext"' + (r.month >= r.today.slice(0, 7) ? ' disabled' : '') + '>▶</button><span class="sp"></span><button class="btn ghost sm" id="emCsv">Export Excel</button></div>' +
-      '<div class="tiles">' + [['Present', s.present], ['Late', s.late], ['Half day', s.halfDay], ['Leave', s.leave], ['Absent', s.absent], ['Missing checkout', s.missingOut], ['Hours', s.hours]].map(function (t) {
+      '<div class="tiles">' + [['Present', s.present], ['Late', s.late], ['Half day', s.halfDay], ['Leave', s.leave], ['Special leave', s.specialLeave || 0], ['Absent', s.absent], ['Missing checkout', s.missingOut], ['Hours', s.hours]].map(function (t) {
         return '<div class="tile" style="padding:10px"><b style="font-size:20px">' + t[1] + '</b><span>' + t[0] + '</span></div>'; }).join('') + '</div>' +
       '<div class="tw" style="max-height:50vh"><table class="t"><thead><tr><th>Date</th><th>Day</th><th>Status</th><th>In</th><th>Out</th><th class="r">Hours</th><th>Place</th><th></th></tr></thead><tbody>' +
       r.days.map(function (x) {
@@ -1174,12 +1174,12 @@ function drawRegister(r) {
   var head = '<tr><th class="nm">Employee</th>' + (detail ? '<th class="rl"></th>' : '') + days.map(function (d) {
     var k = C.hol[d.date] ? 'hol' : (C.off[weekdayOf(d.date)] ? 'off' : '');
     return '<th class="' + k + '" title="' + esc(dd(d.date) + (C.hol[d.date] ? ' · ' + C.hol[d.date] : '')) + '">' + (+d.date.slice(8)) + '<small>' + d.day.slice(0, 2) + '</small></th>';
-  }).join('') + '<th>P</th><th>OD</th><th>½P</th><th>WOP</th><th>Lv</th><th>A</th><th>Late</th><th>Work<br>hrs</th><th>OT<br>hrs</th><th>Pen.</th><th>Total<br>days</th><th>Food<br>₹</th></tr>';
+  }).join('') + '<th>P</th><th>OD</th><th>½P</th><th>WOP</th><th title="All leave, Special Leave included">Lv</th><th title="Special Leave (paid medical), also counted in Lv">SPL</th><th>A</th><th>Late</th><th>Work<br>hrs</th><th>OT<br>hrs</th><th>Pen.</th><th>Total<br>days</th><th>Food<br>₹</th></tr>';
   var sumCells = function (t, rows, emp) {
     var lv = lcodes.reduce(function (s, k) { return s + (t.leave[k] || 0); }, 0), rs = rows > 1 ? ' rowspan="' + rows + '"' : '';
-    return [t.P, t.OD, t.half, t.WOP, lv, t.A, t.late, hm(t.basic), hm(t.ot), t.penalty, t.total, t.food].map(function (v, i) {
-      if (i === 9) return '<td class="sum pen"' + rs + ' data-pen="' + esc(emp.employee.empId) + '" title="Click to enter the penalty">' + esc(v || '+') + '</td>';
-      return '<td class="sum"' + rs + (i === 8 && t.ot ? ' style="color:var(--warn)"' : '') + '>' + esc(v) + '</td>'; }).join('');
+    return [t.P, t.OD, t.half, t.WOP, lv, t.leave.SPL || 0, t.A, t.late, hm(t.basic), hm(t.ot), t.penalty, t.total, t.food].map(function (v, i) {
+      if (i === 10) return '<td class="sum pen"' + rs + ' data-pen="' + esc(emp.employee.empId) + '" title="Click to enter the penalty">' + esc(v || '+') + '</td>';
+      return '<td class="sum"' + rs + (i === 9 && t.ot ? ' style="color:var(--warn)"' : '') + '>' + esc(v) + '</td>'; }).join('');
   };
   var cellAttr = function (e, d) { return d.date <= r.today && d.kind !== '-' ? ' data-cell="' + esc(e.employee.empId) + '|' + d.date + '"' : ''; };
   var tip = function (d, o) {
@@ -1207,7 +1207,7 @@ function drawRegister(r) {
   }).join('');
   var legend = '<div class="legend plain"><span><b class="k-P">P</b>Present</span><span><b class="k-P">WFH</b>Work from home (counted in P)</span><span><b class="k-OD">OD</b>On duty (site)</span><span><b class="k-HF">P1/2</b>Half day</span><span><b class="k-HF">P/CL</b>Half day worked, half day leave</span><span><b class="k-HF">WOP</b>Worked on off day</span>' +
     lcodes.map(function (k) { return '<span><b class="k-LV">' + esc(k) + '</b>' + esc(r.leaveCodes[k]) + '</span>'; }).join('') +
-    '<span><b class="k-A">A</b>Absent</span><span><b class="k-H">HD</b>Holiday</span><span><b class="k-WO">WO</b>Weekly off</span>' +
+    '<span>Lv = all leave, SPL included</span><span><b class="k-A">A</b>Absent</span><span><b class="k-H">HD</b>Holiday</span><span><b class="k-WO">WO</b>Weekly off</span>' +
     '<span>' + otRuleText(R) + ', otherwise it stays in Work. Click a cell to correct it, click Pen. to enter a penalty.</span></div>';
   $('view').innerHTML = '<div class="bar"><button class="btn ghost" id="rPrev">◀</button><div class="f"><label>Month</label><input type="month" id="rMonth" value="' + r.month + '" max="' + r.today.slice(0, 7) + '"></div><button class="btn ghost" id="rNext"' + (r.month >= r.today.slice(0, 7) ? ' disabled' : '') + '>▶</button>' +
     '<div class="f"><label>Search</label><input id="rQ" placeholder="Name, ID, dept" value="' + esc(UI.q) + '"></div>' +
@@ -1316,7 +1316,7 @@ var CODE_STYLE = {
 };
 function statusReport(r, emps) {
   var days = emps[0] ? emps[0].days : [], n = days.length, C = r.C, R = r.R;
-  var D0 = 2, S0 = D0 + n, lastCol = XL.col(S0 + 11);
+  var D0 = 2, S0 = D0 + n, lastCol = XL.col(S0 + 12);
   var rows = [], merges = [], heights = [];
   var cell = function (v, s) { return { v: v, s: s }; };
   var B = { border: 'thin', h: 'center', sz: 9 };
@@ -1325,7 +1325,7 @@ function statusReport(r, emps) {
   rows.push([cell(monthName(r.month) + '   (Work = up to ' + R.basicHours + ' h a day; ' + otRuleText(R) + ')', { b: true, sz: 11 })]); merges.push('A2:' + lastCol + '2');
   var h = [cell('Employee', st(B, { b: true, h: 'left', fill: 'F8FAFB' })), cell('', st(B, { fill: 'F8FAFB' }))];
   days.forEach(function (d, i) { h[D0 + i] = cell(+d.date.slice(8) + '\n' + d.day.slice(0, 2), st(B, { b: true, wrap: true, fill: offFill(d) || 'F8FAFB' })); });
-  ['P', 'OD', '½P', 'WOP', 'Lv', 'A', 'Late', 'Work hrs', 'OT hrs', 'Pen.', 'Total days', 'Food ₹'].forEach(function (t, i) { h[S0 + i] = cell(t, st(B, { b: true, wrap: true, fill: 'E2E8F0' })); });
+  ['P', 'OD', '½P', 'WOP', 'Lv', 'SPL', 'A', 'Late', 'Work hrs', 'OT hrs', 'Pen.', 'Total days', 'Food ₹'].forEach(function (t, i) { h[S0 + i] = cell(t, st(B, { b: true, wrap: true, fill: 'E2E8F0' })); });
   rows.push(h); heights[2] = 28;
   var lcodes = Object.keys(r.leaveCodes);
   emps.forEach(function (e) {
@@ -1348,22 +1348,22 @@ function statusReport(r, emps) {
       });
       if (first) {
         var lv = lcodes.reduce(function (s2, k) { return s2 + (t.leave[k] || 0); }, 0);
-        [t.P, t.OD, t.half, t.WOP, lv, t.A, t.late, hm(t.basic), hm(t.ot), t.penalty, t.total, t.food].forEach(function (v, i) {
-          row[S0 + i] = cell(v === '' ? 0 : v, st(B, { b: true, fill: 'F8FAFB', top: 'medium', color: i === 8 && t.ot ? '9A3412' : i === 9 && t.penalty ? 'B91C1C' : undefined }));
+        [t.P, t.OD, t.half, t.WOP, lv, t.leave.SPL || 0, t.A, t.late, hm(t.basic), hm(t.ot), t.penalty, t.total, t.food].forEach(function (v, i) {
+          row[S0 + i] = cell(v === '' ? 0 : v, st(B, { b: true, fill: 'F8FAFB', top: 'medium', color: i === 9 && t.ot ? '9A3412' : i === 10 && t.penalty ? 'B91C1C' : undefined }));
         });
-      } else for (var k = 0; k < 12; k++) row[S0 + k] = cell('', st(B, { fill: 'F8FAFB' }));
+      } else for (var k = 0; k < 13; k++) row[S0 + k] = cell('', st(B, { fill: 'F8FAFB' }));
       rows.push(row);
     });
     merges.push('A' + top + ':A' + (top + 4));
-    for (var k = 0; k < 12; k++) merges.push(XL.col(S0 + k) + top + ':' + XL.col(S0 + k) + (top + 4));
+    for (var k = 0; k < 13; k++) merges.push(XL.col(S0 + k) + top + ':' + XL.col(S0 + k) + (top + 4));
   });
   rows.push([]);
   var legend = 'P Present · WFH Work from home (counted in P) · OD On duty (site) · P1/2 Half day · P/CL Half day worked, half day leave · WOP Worked on off day · ' + lcodes.map(function (k) { return k + ' ' + r.leaveCodes[k]; }).join(' · ') +
-    ' · A Absent · HD Holiday · WO Weekly off · Yellow In = late · ? = no check-out. Total days = P + OD + HD + WO + WOP + paid leave + half of ½P - Pen. Food ₹' + R.foodAmount + ' per OT day.';
+    ' · Lv All leave, SPL included · A Absent · HD Holiday · WO Weekly off · Yellow In = late · ? = no check-out. Total days = P + OD + HD + WO + WOP + paid leave + half of ½P - Pen. Food ₹' + R.foodAmount + ' per OT day.';
   rows.push([cell(legend, { sz: 9, color: '475569', wrap: true, v: 'top' })]); merges.push('A' + rows.length + ':' + lastCol + rows.length); heights[rows.length - 1] = 30;
   rows.forEach(function (row) { row.forEach(function (c) { if (c && c.s) { c.s = Object.assign({}, c.s); delete c.s.color; delete c.s.fill; } }); });
   saveXlsx('Monthly register ' + r.month, [{ name: monthName(r.month), rows: rows, merges: merges, heights: heights,
-    cols: [22, 7].concat(days.map(function () { return 6; })).concat([5, 5, 5, 5, 5, 5, 5, 8, 8, 6, 7, 7]), freeze: { row: 3, col: 2 }, landscape: true, zoom: 90 }]);
+    cols: [22, 7].concat(days.map(function () { return 6; })).concat([5, 5, 5, 5, 5, 5, 5, 5, 8, 8, 6, 7, 7]), freeze: { row: 3, col: 2 }, landscape: true, zoom: 90 }]);
 }
 
 /* ------------------------------------------------------------ attendance log (raw rows) */
@@ -1827,7 +1827,7 @@ var SLIPPDF = (function () {
     // Employee pay summary
     color(BROWN); text(L + 10, y - 14, 'EMPLOYEE PAY SUMMARY', 8, true);
     var left = [['Employee Name', s.name], ['Designation', s.designation], ['Date of Joining', ddmmyyyy(s.join)], ['Paid Days', num(s.paidDays)], ['Work Location', meta.workLocation || 'Head Office']];
-    var right = [['Employee No', s.empNo || s.empId], ['Department', s.dept], ['Bank Account No', s.AccountNo], ['LOP Days', num(s.lopDays)], ['UAN', s.UAN], ['PAN', s.PAN]];
+    var right = [['Employee No', s.empNo || s.empId], ['Department', s.dept], ['Bank Account No', s.AccountNo], ['LOP Days', num(s.lopDays)], ['Special Leave', s.extra && s.extra.SpecialLeaveDays ? num(s.extra.SpecialLeaveDays) + ' (paid)' : ''], ['UAN', s.UAN], ['PAN', s.PAN]];
     var half = (R - L) / 2, rh = 16.5, dy = y - 30;
     var det = function (list, x) {
       var yy = dy;
@@ -1963,7 +1963,7 @@ function salCompute(e, paidDays, keep) {
   if (st.pfAuto) ded.PF = salAutoPf(st, earn.Basic || 0);
   if (st.esiAuto) ded.ESI = Math.ceil(gross * rl.SalaryESIPercent / 100);
   if (SAL.data.month.slice(5) === '03' && +ded.PT === rl.SalaryPT) ded.PT = rl.SalaryPTMarch;
-  extra.ExtraDays = e.att.extraDays || 0; extra.OTHours = e.att.otHours || 0;
+  extra.ExtraDays = e.att.extraDays || 0; extra.OTHours = e.att.otHours || 0; extra.SpecialLeaveDays = e.att.specialLeave || 0;
   extra.PenaltyDays = keep && keep.extra ? +keep.extra.PenaltyDays || 0 : 0;
   ded.Penalty = Math.round(extra.PenaltyDays * A / basis);
   if (pd <= 0) SAL.data.dedFields.forEach(function (f) { if (f[0] !== 'Advance') ded[f[0]] = 0; });
@@ -2009,7 +2009,7 @@ function salDraw() {
       { h: 'Name', v: function (e) { return e.name; }, html: function (e) { return esc(e.name) + (e.active ? '' : ' <span class="tag">left</span>') + (e.structure && e.structure.employmentType === 'Contract' ? ' <span class="tag">Contract</span>' : '') + '<div class="mut sm">' + esc([e.designation, e.dept].filter(Boolean).join(' · ')) + '</div>'; } },
       { h: 'Subtotal A', cls: 'r', v: function (e) { return salFixedGross(e.structure); }, html: function (e) { return e.structure ? salRs(salFixedGross(e.structure)) : '<span class="tag warn">Not set</span>'; } },
       { h: 'Paid days', cls: 'r', v: function (e) { return e.slip ? e.slip.paidDays : salPresent(e); }, html: function (e) { return e.slip ? esc(e.slip.paidDays) : '<span class="mut">' + esc(salPresent(e)) + '</span>'; } },
-      { h: 'LOP days', cls: 'r', v: function (e) { return e.slip ? e.slip.lopDays : e.att.lopDays; }, html: function (e) { var a = e.att; return (e.slip ? esc(e.slip.lopDays) : '<span class="mut">' + esc(a.lopDays) + '</span>') + '<div class="mut sm" title="Absent, unpaid leave, half days, days before joining">' + [a.absent ? a.absent + ' A' : '', a.unpaidLeave ? a.unpaidLeave + ' LOP' : '', a.halfDay ? a.halfDay + ' HD' : '', a.beforeJoin ? a.beforeJoin + ' before join' : ''].filter(Boolean).join(', ') + '</div>'; } },
+      { h: 'LOP days', cls: 'r', v: function (e) { return e.slip ? e.slip.lopDays : e.att.lopDays; }, html: function (e) { var a = e.att; return (e.slip ? esc(e.slip.lopDays) : '<span class="mut">' + esc(a.lopDays) + '</span>') + '<div class="mut sm" title="Absent, unpaid leave, half days, days before joining">' + [a.absent ? a.absent + ' A' : '', a.unpaidLeave ? a.unpaidLeave + ' LOP' : '', a.halfDay ? a.halfDay + ' HD' : '', a.beforeJoin ? a.beforeJoin + ' before join' : '', a.specialLeave ? a.specialLeave + ' SPL (paid)' : ''].filter(Boolean).join(', ') + '</div>'; } },
       { h: 'Gross', cls: 'r', v: function (e) { return e.slip ? e.slip.gross : -1; }, html: function (e) { return e.slip ? salRs(e.slip.gross) : ''; } },
       { h: 'Deductions', cls: 'r', v: function (e) { return e.slip ? e.slip.totalDeductions : -1; }, html: function (e) { return e.slip ? salRs(e.slip.totalDeductions) : ''; } },
       { h: 'Net pay', cls: 'r', v: function (e) { return e.slip ? e.slip.net : -1; }, html: function (e) { return e.slip ? '<b>' + salRs(e.slip.net) + '</b>' : ''; } },
@@ -2128,7 +2128,7 @@ function salSlip(e) {
   }
   var a = e.att;
   var rows = function (fields, grp) { return fields.map(function (f) { return '<div style="display:flex;align-items:center;gap:10px;margin-top:6px"><label style="flex:1;margin:0">' + esc(f[1]) + '</label><div style="width:150px">' + salNum('sl' + grp + f[0], q[grp][f[0]]) + '</div></div>'; }).join(''); };
-  var html = '<p class="mut sm" style="margin:8px 0 0">' + esc(monthName(d.month)) + ' has ' + d.monthDays + ' days. Attendance: ' + a.present + ' present (' + a.halfDay + ' half days), ' + a.paidLeave + ' paid leave, ' + a.unpaidLeave + ' unpaid leave, ' + a.absent + ' absent, ' + a.holidays + ' holidays, ' + a.weeklyOffs + ' weekly offs' + (a.beforeJoin ? ', ' + a.beforeJoin + ' days before joining' : '') + (a.notYet ? ', ' + a.notYet + ' days still to come' : '') + '. Suggested loss of pay: <b>' + a.lopDays + '</b> days.</p>' +
+  var html = '<p class="mut sm" style="margin:8px 0 0">' + esc(monthName(d.month)) + ' has ' + d.monthDays + ' days. Attendance: ' + a.present + ' present (' + a.halfDay + ' half days), ' + a.paidLeave + ' paid leave' + (a.specialLeave ? ' (' + a.specialLeave + ' Special Leave)' : '') + ', ' + a.unpaidLeave + ' unpaid leave, ' + a.absent + ' absent, ' + a.holidays + ' holidays, ' + a.weeklyOffs + ' weekly offs' + (a.beforeJoin ? ', ' + a.beforeJoin + ' days before joining' : '') + (a.notYet ? ', ' + a.notYet + ' days still to come' : '') + '. Suggested loss of pay: <b>' + a.lopDays + '</b> days.</p>' +
     (a.otHours !== undefined ? '<p class="mut sm" style="margin:4px 0 0">Overtime from attendance: <b>' + a.otHours + ' h</b> on ' + a.otDays + ' day(s)' + (e.structure && e.structure.OTRate ? ' × Rs. ' + salRs(e.structure.OTRate) + ' per hour = <b>Rs. ' + salRs(salOtPay(e)) + '</b> (fixed pay ÷ 30 ÷ 9)' : '') + '. Only time above 9 h a day counts, in whole hours, from 3 h (2 h 45 min counts as 3 h).</p>' : '') +
     '<div class="two"><div><label>Present days (paid)</label>' + salNum('slPaid', q.paidDays) + '</div><div><label>Loss of pay days (leaves + half days ÷ 2)</label>' + salNum('slLop', q.lopDays) + '</div>' +
     '<div><label>Extra days (worked on a weekly off or holiday)</label>' + salNum('slExtra', q.extra.ExtraDays) + '</div><div><label>Penalty days</label>' + salNum('slPen', q.extra.PenaltyDays) + '</div></div>' +
@@ -2207,10 +2207,10 @@ function salPdf(e) {
 }
 function salExcel() {
   var d = SAL.data;
-  var head = ['EmpID', 'Name', 'Designation', 'Department', 'Days', 'Paid days', 'LOP days'].concat(d.earnFields.map(function (f) { return f[1]; }), ['Gross'], d.dedFields.map(function (f) { return f[1]; }), ['Total deductions', 'Net pay', 'Bank', 'Account no', 'IFSC', 'Status']);
+  var head = ['EmpID', 'Name', 'Designation', 'Department', 'Days', 'Paid days', 'LOP days', 'Special leave days (paid)'].concat(d.earnFields.map(function (f) { return f[1]; }), ['Gross'], d.dedFields.map(function (f) { return f[1]; }), ['Total deductions', 'Net pay', 'Bank', 'Account no', 'IFSC', 'Status']);
   var rows = d.employees.filter(function (e) { return e.slip; }).map(function (e) {
     var s = e.slip;
-    return [e.empId, e.name, s.designation, s.dept, s.monthDays, s.paidDays, s.lopDays].concat(d.earnFields.map(function (f) { return s.earn[f[0]]; }), [s.gross], d.dedFields.map(function (f) { return s.ded[f[0]]; }), [s.totalDeductions, s.net, s.BankName, s.AccountNo, s.IFSC, s.status]);
+    return [e.empId, e.name, s.designation, s.dept, s.monthDays, s.paidDays, s.lopDays, (s.extra || {}).SpecialLeaveDays || 0].concat(d.earnFields.map(function (f) { return s.earn[f[0]]; }), [s.gross], d.dedFields.map(function (f) { return s.ded[f[0]]; }), [s.totalDeductions, s.net, s.BankName, s.AccountNo, s.IFSC, s.status]);
   });
   if (!rows.length) { toast('No slips made for this month yet.', true); return; }
   downloadExcel('Salary ' + d.month, [head].concat(rows.map(function (r) { return r.map(function (v) { return typeof v === 'number' ? String(v) : v; }); })));
@@ -2949,21 +2949,21 @@ function ratingExcel(res) {
   var H = { b: true, border: 'thin', h: 'center', wrap: true, v: 'center' }, B = { border: 'hair' }, N = function (f) { return { border: 'hair', num: f }; };
   var T = { b: true, sz: 14 };
   var c = function (v, s) { return { v: v, s: s || B }; };
-  var head = ['Rank', 'Emp ID', 'Employee', 'Department', 'Group', 'Months', 'From', 'To', 'Working days', 'Present (office)', 'On-site (OD)', 'Half days', 'Leave', 'Loss of pay (LOP)', 'Unauth. absent (A)', 'Bridging absences',
+  var head = ['Rank', 'Emp ID', 'Employee', 'Department', 'Group', 'Months', 'From', 'To', 'Working days', 'Present (office)', 'On-site (OD)', 'Half days', 'Leave', 'of which Special Leave', 'Loss of pay (LOP)', 'Unauth. absent (A)', 'Bridging absences',
     'Sun/off-days worked', 'Late days', 'Punched days', 'Very late', 'Early exits', 'Missed punches', 'Full days measured', 'Short days', 'OT hours', 'HR penalty days', 'Avg hrs/day', 'Median in-time',
     'Absent / month', 'Half days / month', 'Late %', 'Very late %', 'Early exit %', 'Short-day %', 'Missed punch %',
     'Absence (25)', 'Half day (10)', 'Late (25)', 'Very late (10)', 'Early exit (10)', 'Full shift (10)', 'Punch (10)', 'DISCIPLINE SCORE (100)', 'Discipline band',
     'Effort hrs / month (Route A)', 'Office score (Route B)', 'Effort tier', 'Effort bonus', 'OVERALL RATING (100)', 'Overall rating (1–5)', 'Overall band', 'Incentive %', 'Strengths', 'Concerns'];
   var row = function (r) {
     var t = r.t, m = r.m, n = rateNotes(r);
-    return [r.rank, r.emp.empId, r.emp.name, r.emp.dept || '', r.group, r.months, dd(r.first), dd(r.last), t.work, t.P, t.OD, t.H, t.L, t.LOP, t.A, t.bridging, t.X, t.lateDays, t.punched, t.vlate, t.early, r2(t.missed), t.full, t.shortD,
+    return [r.rank, r.emp.empId, r.emp.name, r.emp.dept || '', r.group, r.months, dd(r.first), dd(r.last), t.work, t.P, t.OD, t.H, t.L, t.leave.SPL || 0, t.LOP, t.A, t.bridging, t.X, t.lateDays, t.punched, t.vlate, t.early, r2(t.missed), t.full, t.shortD,
       r1(t.ot), r.penalty, r2(r.avgHours), r.median >= 0 ? hm(r.median) : '', r2(m.abs), r2(m.half)].map(function (v) { return c(v); })
       .concat([m.late, m.vlate, m.early, m.short, m.miss].map(function (v) { return c(v, N('0.0%')); }))
       .concat(RATE_PARAMS.map(function (p) { return c(r2(r.pts[p.k]), N('0.00')); }))
       .concat([c(Math.round(r.disc), st(B, { b: true })), c(r.discBand.code + ' – ' + r.discBand.name), c(r1(r.effortA)), c(r.effortB === null ? '' : r1(r.effortB)), c(r.tier || '–'), c(r.bonusApplied),
         c(Math.round(r.overall), st(B, { b: true })), c(r.stars), c(r.band.code + ' – ' + r.band.name), c(r.band.pay / 100, N('0%')), c(n.s.join('; ')), c(n.c.join('; '))]);
   };
-  var widths = [5, 8, 22, 14, 13, 7, 10, 10].concat(head.slice(8, 52).map(function () { return 9; })).concat([50, 50]);
+  var widths = [5, 8, 22, 14, 13, 7, 10, 10].concat(head.slice(8, 53).map(function () { return 9; })).concat([50, 50]);
   var board = function (title, group) {
     return [[c(title, T)], [c((S.company || '') + ' · ' + periodName(res.from, res.to) + ' · Policy KEM-HR-POL-001 v1.2 · generated ' + dd(localToday()))], [], head.map(function (h) { return c(h, H); })].concat(group.map(row));
   };
@@ -3256,7 +3256,7 @@ function rpCardPage(r, res) {
     '<div><div class="rp-cap">EXTRA EFFORT</div><div class="rp-bx" style="background:' + tc + '">' + (r.tier || 'No tier') + '</div><div class="rp-mut">' + Math.round(r.route === 'B' ? r.effortB : r.effortA) + (r.route === 'B' ? ' office score' : ' h/mo') + '  ·  bonus +' + r.bonusApplied + '</div></div>' +
     '<div class="rp-stars"><span>' + rpStars(r.stars) + '</span> ' + r.stars.toFixed(1) + '/5</div><div class="rp-mut i">' + (r.provisional ? 'Provisional (' + r.months + ' month(s) of data)' : 'Full rating (' + r.months + ' months of data)') + (r.bonusNote ? ' · ' + rpEsc(r.bonusNote) : '') + '</div></div>' +
     '<div class="rp-donut">' + rpDonut([['Office', t.P, RPC.office], ['On site', t.OD, RPC.site], ['Half day', t.H, RPC.half], ['Leave', leaveAll, RPC.leave], ['Absent', t.A, RPC.bad]], t.work) +
-    '<div class="rp-leg">' + [['Office', t.P, RPC.office], ['On site', t.OD, RPC.site], ['Half day', t.H, RPC.half], ['Leave', leaveAll, RPC.leave], ['Unauth. absent', t.A, RPC.bad]].filter(function (g, i) { return i < 4 || g[1]; }).map(function (g) { return '<div><i style="background:' + g[2] + '"></i>' + g[0] + ': ' + g[1] + (g[0] === 'Leave' && t.LOP ? ' (LOP ' + t.LOP + ')' : '') + '</div>'; }).join('') + '</div></div></div>' +
+    '<div class="rp-leg">' + [['Office', t.P, RPC.office], ['On site', t.OD, RPC.site], ['Half day', t.H, RPC.half], ['Leave', leaveAll, RPC.leave], ['Unauth. absent', t.A, RPC.bad]].filter(function (g, i) { return i < 4 || g[1]; }).map(function (g) { return '<div><i style="background:' + g[2] + '"></i>' + g[0] + ': ' + g[1] + (g[0] === 'Leave' && (t.LOP || t.leave.SPL) ? ' (' + [t.LOP ? 'LOP ' + t.LOP : '', t.leave.SPL ? 'SPL ' + t.leave.SPL : ''].filter(Boolean).join(', ') + ')' : '') + '</div>'; }).join('') + '</div></div></div>' +
     '<div class="rp-h2">KEY NUMBERS</div><div class="rp-keys">' + keys.map(function (k) { return '<div style="border-left-color:' + k[3] + '"><b>' + rpEsc(k[0]) + '</b><small>' + rpEsc(k[2]) + '</small><span>' + rpEsc(k[1]) + '</span></div>'; }).join('') + '</div>' +
     '<div class="rp-two"><div><div class="rp-h2">DISCIPLINE PROFILE (% of max points)</div>' + rpRadar(r) + '</div><div><div class="rp-h2">SCORE BREAKDOWN (discipline + effort bonus)</div><div class="rp-bars">' +
     breakdown.map(function (b) { var p = P(b[0]), v = r.pts[b[0]]; return '<div><span>' + rpEsc(b[1]) + '</span><em><i style="width:' + (v / 25 * 100) + '%;background:' + rpRatio(p.max, v) + '"></i><u style="width:' + (p.max / 25 * 100) + '%"></u></em><b>' + v.toFixed(1) + '/' + p.max + '</b></div>'; }).join('') +
