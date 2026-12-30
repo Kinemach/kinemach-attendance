@@ -1600,20 +1600,30 @@ function editLeaveOn(empId, date, back) {
 function balTotal(b) { return b.defaultPerYear > 0 ? b.defaultPerYear : b.perYear; }
 function editBalances(empId) {
   return api('adminBalances', { empId: empId }).then(function (r) {
-    var html = '<p class="mut sm">' + r.year + ' · Enter the days this employee has <b>left</b> for each type. Leave a box empty to go back to the default days per year.</p>' +
+    // A new joinee (joined during this year) gets a share of the yearly days; the admin can type a round total instead.
+    var joinee = r.balance.some(function (b) { return b.months < 12 && b.remaining !== null; });
+    var html = '<p class="mut sm">' + r.year + ' · Enter the days this employee has <b>left</b> for each type. Leave a box empty to go back to the default days per year.' +
+      (joinee ? ' Joined during this year, so the total is worked out from the joining date; type a <b>Total</b> to round it (e.g. 2.5 to 3).' : '') + '</p>' +
       '<table class="t"><thead><tr><th>Type</th><th class="r">Total</th><th class="r">Used</th><th class="r">Pending</th><th>Remaining</th></tr></thead><tbody>' +
       r.balance.map(function (b, i) {
-        return '<tr><td>' + esc(b.type) + (b.custom ? ' <span class="tag info">custom</span>' : '') + '</td><td class="r">' + (b.remaining === null ? 'No limit' : balTotal(b)) + '</td><td class="r">' + b.used + '</td><td class="r">' + b.pending + '</td>' +
+        var total = b.remaining === null ? 'No limit' : balTotal(b);
+        if (b.remaining !== null && b.months < 12)
+          total = '<input style="width:90px" data-total="' + esc(b.type) + '" value="' + (b.custom ? b.perYear : '') + '" placeholder="' + b.calcPerYear + ' (calculated)">';
+        return '<tr><td>' + esc(b.type) + (b.custom ? ' <span class="tag info">custom</span>' : '') + '</td><td class="r">' + total + '</td><td class="r">' + b.used + '</td><td class="r">' + b.pending + '</td>' +
           '<td><input style="width:110px" data-type="' + esc(b.type) + '" value="' + (b.custom ? b.remaining : '') + '" placeholder="' + (b.remaining === null ? 'No limit' : b.remaining + ' (default)') + '"></td></tr>';
       }).join('') + '</tbody></table>';
     modal('Leave balance: ' + r.employee.name, html, {
       save: function () {
-        var values = {};
+        var values = {}, totals = {};
+        $('modal').querySelectorAll('input[data-total]').forEach(function (inp) {
+          if (inp.value.trim() !== inp.defaultValue.trim()) totals[inp.dataset.total] = inp.value.trim();
+        });
         $('modal').querySelectorAll('input[data-type]').forEach(function (inp) {
           var b = r.balance.filter(function (x) { return x.type === inp.dataset.type; })[0], v = inp.value.trim();
-          if (v !== '' || b.custom) values[b.type] = v;
+          if (totals[b.type] !== undefined) return; // the total wins when both were changed
+          if (b.months < 12 ? v !== inp.defaultValue.trim() : (v !== '' || b.custom)) values[b.type] = v;
         });
-        return api('saveBalances', { empId: empId, values: values }).then(function (d) { return d.message; });
+        return api('saveBalances', { empId: empId, values: values, totals: totals }).then(function (d) { return d.message; });
       }
     });
   }).catch(function (e) { toast(e.message, true); });
