@@ -1009,6 +1009,7 @@ function leaveCode(type) {
   var t = String(type || '').trim(); if (!t) return 'LV';
   if (/loss of pay|lop|without pay/i.test(t)) return 'LOP';
   if (/^(optional|restricted)\s*holiday/i.test(t)) return 'OH';
+  if (/^special\b/i.test(t)) return 'SPL';   // not SL, which is Sick Leave
   var w = t.replace(/\bleave\b/i, '').trim().split(/\s+/).filter(Boolean);
   var c = w.length ? w.map(function (x) { return x[0]; }).join('').toUpperCase() + 'L' : 'LV';
   return c.length > 4 ? c.slice(0, 4) : c;
