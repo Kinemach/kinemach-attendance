@@ -980,7 +980,21 @@ function employeeMonth(empId, month) {
 }
 
 /* ------------------------------------------------------------ work-hour rules (shared in the sheet, tab AdminPrefs) */
-var RULE_DEFAULTS = { basicHours: 9, otMinHours: 3, offDayAllOt: false, foodAmount: 100, siteIsOD: true };
+var RULE_DEFAULTS = { basicHours: 9, otMinHours: 3, otRoundUpMins: 45, otRoundAll: false, offDayAllOt: false, foodAmount: 100, siteIsOD: true };
+/* OT minutes counted for one day's extra minutes: whole hours, only from otMinHours. Gokul 2026-12-30: 2 h 45 min = 3 h
+   (otRoundUpMins lifts the last part of an hour up to the minimum); otRoundAll also rounds longer OT (3 h 45 min = 4 h).
+   Same rule as otCredit_ in Code.gs (salary): keep the two the same. */
+function otRuleText(R) {
+  var m = +R.otMinHours || 0, up = +R.otRoundUpMins || 0;
+  return 'OT = time above ' + (R.basicHours || 9) + ' h, in whole hours, when it is at least ' + m + ' h' +
+    (up > 0 && m >= 1 ? ' (' + (m - 1) + ' h ' + up + ' min counts as ' + m + ' h' + (R.otRoundAll ? '; every hour rounds up from ' + up + ' min' : '') + ')' : '');
+}
+function otCredit(extra, R) {
+  if (!(extra > 0)) return 0;
+  var minM = (+R.otMinHours || 0) * 60, up = +R.otRoundUpMins || 0, h = Math.floor(extra / 60), r = extra % 60;
+  if (up > 0 && r >= up && (R.otRoundAll || ((h + 1) * 60 >= minM && h * 60 < minM))) h++;
+  return h * 60 >= minM ? h * 60 : 0;
+}
 function rules() {
   var r = {}; try { r = JSON.parse(pref('rules') || '{}'); } catch (e) { r = {}; }
   return Object.assign({}, RULE_DEFAULTS, r);
@@ -989,7 +1003,9 @@ function editRules(after) {
   var R = rules();
   var html = '<p class="mut sm">Used for the register, the hours columns and the Monthly Status Report. Shared by all admins.</p><div class="two">' +
     '<div><label>Basic work hours per day</label><input type="number" id="ruBasic" min="1" max="24" step="0.5" value="' + R.basicHours + '"><div class="hint">Time above this is OT.</div></div>' +
-    '<div><label>OT counts only when it is at least (hours)</label><input type="number" id="ruOtMin" min="0" max="12" step="0.5" value="' + R.otMinHours + '"><div class="hint">Less than this stays in work hours.</div></div>' +
+    '<div><label>OT counts only when it is at least (hours)</label><input type="number" id="ruOtMin" min="0" max="12" step="1" value="' + R.otMinHours + '"><div class="hint">Less than this stays in work hours. OT is counted in whole hours.</div></div>' +
+    '<div><label>Round up to the next hour from (minutes)</label><input type="number" id="ruOtUp" min="0" max="59" step="1" value="' + R.otRoundUpMins + '"><div class="hint">45 = 2 h 45 min counts as 3 h. 0 = no rounding up.</div></div>' +
+    '<div><label>Round up longer OT too</label><select id="ruOtAll"><option value="0">No: only up to the minimum (3 h 45 min = 3 h)</option><option value="1"' + (R.otRoundAll ? ' selected' : '') + '>Yes: every hour (3 h 45 min = 4 h)</option></select></div>' +
     '<div><label>Food allowance per OT day (₹)</label><input type="number" id="ruFood" min="0" step="10" value="' + R.foodAmount + '"></div>' +
     '<div><label>Work on weekly off / holiday</label><select id="ruOff"><option value="0">Normal (basic + OT)</option><option value="1"' + (R.offDayAllOt ? ' selected' : '') + '>All hours are OT</option></select></div>' +
     '<div><label>Site / field check-ins</label><select id="ruOd"><option value="1">Show as OD (on duty)</option><option value="0"' + (R.siteIsOD ? '' : ' selected') + '>Show as P</option></select></div></div>' +
@@ -997,7 +1013,7 @@ function editRules(after) {
   modal('Hours, OT and report rules', html, {
     save: function () {
       var n = function (id) { var v = parseFloat(val(id)); if (isNaN(v) || v < 0) throw new Error('Check the numbers'); return v; };
-      return setPref('rules', JSON.stringify({ basicHours: n('ruBasic') || 9, otMinHours: n('ruOtMin'), foodAmount: n('ruFood'), offDayAllOt: val('ruOff') === '1', siteIsOD: val('ruOd') === '1' }))
+      return setPref('rules', JSON.stringify({ basicHours: n('ruBasic') || 9, otMinHours: n('ruOtMin'), otRoundUpMins: Math.min(59, n('ruOtUp')), otRoundAll: val('ruOtAll') === '1', foodAmount: n('ruFood'), offDayAllOt: val('ruOff') === '1', siteIsOD: val('ruOd') === '1' }))
         .then(function () { return 'Rules saved'; });
     }
   });
@@ -1066,9 +1082,10 @@ function dayInfo(d, C, R) {
     else o.code = 'P';
     if (o.work !== null) {
       var cap = C.shiftMins || R.basicHours * 60, extra = offDay && R.offDayAllOt ? o.work : Math.max(0, o.work - cap);
-      if (extra < R.otMinHours * 60) extra = 0;   // short extra time stays in work hours
-      o.ot = extra; o.basic = o.work - extra;
-      if (R.foodAmount && extra > 0) o.food = R.foodAmount;
+      var paid = otCredit(extra, R);   // whole OT hours; short extra time stays in work hours
+      if (!paid) extra = 0;
+      o.ot = paid; o.otReal = extra; o.basic = o.work - extra;
+      if (R.foodAmount && paid > 0) o.food = R.foodAmount;
     }
   } else if (d.mode === 'WFH') { o.code = 'WFH'; }   // work from home day without a check-in
   else if (d.kind === 'Holiday') { o.code = 'HD'; o.fill = '00B050'; }
@@ -1167,7 +1184,7 @@ function drawRegister(r) {
   var cellAttr = function (e, d) { return d.date <= r.today && d.kind !== '-' ? ' data-cell="' + esc(e.employee.empId) + '|' + d.date + '"' : ''; };
   var tip = function (d, o) {
     return dd(d.date) + ' ' + d.day + ': ' + d.kind + (d.note ? ' (' + d.note + ')' : '') + (d.inTime ? '\nIn ' + d.inTime + (d.outTime ? ', Out ' + d.outTime : ', no check-out') +
-      (o.work !== null ? '\nWorked ' + hm(o.work) + ' = ' + hm(o.basic) + ' basic + ' + hm(o.ot) + ' OT' : '') + (d.place ? '\n' + d.place : '') : '');
+      (o.work !== null ? '\nWorked ' + hm(o.work) + ' = ' + hm(o.basic) + ' basic + ' + (o.ot ? hm(o.otReal) + ' extra, counted as ' + hm(o.ot) + ' OT' : '0:00 OT') : '') + (d.place ? '\n' + d.place : '') : '');
   };
   var body = emps.map(function (e) {
     var name = '<a href="#" data-emp="' + esc(e.employee.empId) + '">' + esc(e.employee.name) + '</a> <span class="mut sm">' + esc(e.employee.empId) + '</span>' + (detail && e.employee.dept ? '<br><span class="mut sm">' + esc(e.employee.dept) + '</span>' : '');
@@ -1191,7 +1208,7 @@ function drawRegister(r) {
   var legend = '<div class="legend plain"><span><b class="k-P">P</b>Present</span><span><b class="k-P">WFH</b>Work from home (counted in P)</span><span><b class="k-OD">OD</b>On duty (site)</span><span><b class="k-HF">P1/2</b>Half day</span><span><b class="k-HF">P/CL</b>Half day worked, half day leave</span><span><b class="k-HF">WOP</b>Worked on off day</span>' +
     lcodes.map(function (k) { return '<span><b class="k-LV">' + esc(k) + '</b>' + esc(r.leaveCodes[k]) + '</span>'; }).join('') +
     '<span><b class="k-A">A</b>Absent</span><span><b class="k-H">HD</b>Holiday</span><span><b class="k-WO">WO</b>Weekly off</span>' +
-    '<span>OT = time above ' + R.basicHours + ' h when it is at least ' + R.otMinHours + ' h, otherwise it stays in Work. Click a cell to correct it, click Pen. to enter a penalty.</span></div>';
+    '<span>' + otRuleText(R) + ', otherwise it stays in Work. Click a cell to correct it, click Pen. to enter a penalty.</span></div>';
   $('view').innerHTML = '<div class="bar"><button class="btn ghost" id="rPrev">◀</button><div class="f"><label>Month</label><input type="month" id="rMonth" value="' + r.month + '" max="' + r.today.slice(0, 7) + '"></div><button class="btn ghost" id="rNext"' + (r.month >= r.today.slice(0, 7) ? ' disabled' : '') + '>▶</button>' +
     '<div class="f"><label>Search</label><input id="rQ" placeholder="Name, ID, dept" value="' + esc(UI.q) + '"></div>' +
     '<div class="f"><label>View</label><select id="rMode"><option value="detail">Hours (status, in, out, work, OT)</option><option value="compact"' + (detail ? '' : ' selected') + '>Status only</option></select></div><span class="sp"></span>' +
@@ -1305,7 +1322,7 @@ function statusReport(r, emps) {
   var B = { border: 'thin', h: 'center', sz: 9 };
   var offFill = function (d, e) { var c = (e && e.C) || C; return c.hol[d.date] ? 'FDF2E0' : offOn(c, d.date) ? 'F3F4F6' : ''; };
   rows.push([cell((S.company || '') + ' · Monthly register', { b: true, sz: 14 })]); merges.push('A1:' + lastCol + '1');
-  rows.push([cell(monthName(r.month) + '   (Work = up to ' + R.basicHours + ' h a day; OT = time above ' + R.basicHours + ' h when it is at least ' + R.otMinHours + ' h)', { b: true, sz: 11 })]); merges.push('A2:' + lastCol + '2');
+  rows.push([cell(monthName(r.month) + '   (Work = up to ' + R.basicHours + ' h a day; ' + otRuleText(R) + ')', { b: true, sz: 11 })]); merges.push('A2:' + lastCol + '2');
   var h = [cell('Employee', st(B, { b: true, h: 'left', fill: 'F8FAFB' })), cell('', st(B, { fill: 'F8FAFB' }))];
   days.forEach(function (d, i) { h[D0 + i] = cell(+d.date.slice(8) + '\n' + d.day.slice(0, 2), st(B, { b: true, wrap: true, fill: offFill(d) || 'F8FAFB' })); });
   ['P', 'OD', '½P', 'WOP', 'Lv', 'A', 'Late', 'Work hrs', 'OT hrs', 'Pen.', 'Total days', 'Food ₹'].forEach(function (t, i) { h[S0 + i] = cell(t, st(B, { b: true, wrap: true, fill: 'E2E8F0' })); });
@@ -2112,7 +2129,7 @@ function salSlip(e) {
   var a = e.att;
   var rows = function (fields, grp) { return fields.map(function (f) { return '<div style="display:flex;align-items:center;gap:10px;margin-top:6px"><label style="flex:1;margin:0">' + esc(f[1]) + '</label><div style="width:150px">' + salNum('sl' + grp + f[0], q[grp][f[0]]) + '</div></div>'; }).join(''); };
   var html = '<p class="mut sm" style="margin:8px 0 0">' + esc(monthName(d.month)) + ' has ' + d.monthDays + ' days. Attendance: ' + a.present + ' present (' + a.halfDay + ' half days), ' + a.paidLeave + ' paid leave, ' + a.unpaidLeave + ' unpaid leave, ' + a.absent + ' absent, ' + a.holidays + ' holidays, ' + a.weeklyOffs + ' weekly offs' + (a.beforeJoin ? ', ' + a.beforeJoin + ' days before joining' : '') + (a.notYet ? ', ' + a.notYet + ' days still to come' : '') + '. Suggested loss of pay: <b>' + a.lopDays + '</b> days.</p>' +
-    (a.otHours !== undefined ? '<p class="mut sm" style="margin:4px 0 0">Overtime from attendance: <b>' + a.otHours + ' h</b> on ' + a.otDays + ' day(s)' + (e.structure && e.structure.OTRate ? ' × Rs. ' + salRs(e.structure.OTRate) + ' per hour = <b>Rs. ' + salRs(salOtPay(e)) + '</b> (fixed pay ÷ 30 ÷ 9)' : '') + '. Only time above 9 h a day counts, when it is at least 3 h, in whole hours.</p>' : '') +
+    (a.otHours !== undefined ? '<p class="mut sm" style="margin:4px 0 0">Overtime from attendance: <b>' + a.otHours + ' h</b> on ' + a.otDays + ' day(s)' + (e.structure && e.structure.OTRate ? ' × Rs. ' + salRs(e.structure.OTRate) + ' per hour = <b>Rs. ' + salRs(salOtPay(e)) + '</b> (fixed pay ÷ 30 ÷ 9)' : '') + '. Only time above 9 h a day counts, in whole hours, from 3 h (2 h 45 min counts as 3 h).</p>' : '') +
     '<div class="two"><div><label>Present days (paid)</label>' + salNum('slPaid', q.paidDays) + '</div><div><label>Loss of pay days (leaves + half days ÷ 2)</label>' + salNum('slLop', q.lopDays) + '</div>' +
     '<div><label>Extra days (worked on a weekly off or holiday)</label>' + salNum('slExtra', q.extra.ExtraDays) + '</div><div><label>Penalty days</label>' + salNum('slPen', q.extra.PenaltyDays) + '</div></div>' +
     '<div class="hint">Present days = ' + salBasis() + ' + extra days − loss of pay days. Pay = fixed pay ÷ ' + salBasis() + ' × present days. Penalty = penalty days × fixed pay ÷ ' + salBasis() + '. Changing the days works out Basic + DA, HRA, Conveyance, PF and ESIC again; overtime, food allowance and incentive stay as they are. Yearly awards and bonuses are typed here in the month they are paid' + (e.structure ? '' : ' (no salary details saved: amounts stay as they are)') + '.</div>' +
@@ -2981,7 +2998,7 @@ function ratingExcel(res) {
       [c('Shift exceptions'), c(Object.keys(cfg.shift).map(function (k) { return k + ': ' + cfg.shift[k] + ' h'; }).join(', ') || 'None')]]);
   var notes = [
     'Source: live attendance in the Google Sheet (app check-ins and the eSSL biometric machine; first punch = In, last punch = Out), with approved leaves, holidays and weekly offs from the system.',
-    'Effort hours per month (Route A) = (OT hours + 9 × Sundays/off-days worked + 2 × site (OD) days) ÷ months in the employee\'s window. OT follows the register rules (time above ' + (rules().basicHours || 9) + ' h when it is at least ' + rules().otMinHours + ' h).',
+    'Effort hours per month (Route A) = (OT hours + 9 × Sundays/off-days worked + 2 × site (OD) days) ÷ months in the employee\'s window. OT follows the register rules (' + otRuleText(rules()) + ').',
     'Employment window: days before the first attended or leave day and after the last one in the period are ignored.',
     'Groups: Established = started before the last 3 months of the period (or Join date before the period). Recent joinees = started in the last 3 months: provisional, coaching only. Leavers = no attendance in the last month: not rated.',
     'Working days = present + site (OD) + half days + approved leave + loss of pay + absent. Loss-of-pay (LOP) leave is its own category: it is a working day but not unauthorised absence, so it is not penalised. Present days = office days + Sundays/off-days worked (half off-days count 0.5).',
