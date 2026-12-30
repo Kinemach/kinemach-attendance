@@ -174,7 +174,7 @@ function shortDate(d) { return niceDate(d); }
 var toastTimer;
 function toast(msg, err) {
   var t = $('toast'); t.textContent = msg; t.className = err ? 'err' : '';
-  clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.className = 'hide'; }, err ? 5000 : 3000);
+  clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.className = 'hide'; }, Math.max(err ? 5000 : 3000, String(msg).length * 80));
 }
 function busy(on, text) { $('busyTx').textContent = text || 'Please wait…'; $('busy').className = on ? '' : 'hide'; }
 function tagFor(kind) {
@@ -996,15 +996,23 @@ function adminApprovals() {
   }, fail);
 }
 function fixForm(emp, date, rec) {
-  openModal('<h2>Attendance · ' + esc(emp.name) + '</h2><div class="card"><label style="margin-top:0">Date</label><input type="date" id="fxDate" value="' + date + '">' +
+  var inDate = date;
+  openModal('<h2>Attendance · ' + esc(emp.name) + '</h2><div class="card"><label style="margin-top:0">Check-in date</label><input type="date" id="fxDate" value="' + date + '">' +
     '<label>Check-in time</label><input type="time" id="fxIn" value="' + esc(rec ? rec.inTime : '') + '">' +
+    '<label>Check-out date (next day if they left after midnight)</label><input type="date" id="fxOutDate" min="' + date + '" value="' + (rec && rec.outTime && rec.outDate || date) + '">' +
     '<label>Check-out time (leave empty if not checked out)</label><input type="time" id="fxOut" value="' + esc(rec && rec.outTime ? rec.outTime : '') + '">' +
     '<button class="btn" id="fxSave">Save</button>' + (rec ? '<button class="btn ghost" id="fxDel" style="color:var(--bad);border-color:var(--bad)">Delete this record</button>' : '') +
     '<div class="mut sm" style="margin-top:10px">The record is marked as added or edited by you.</div></div>');
   var done = function (x) { closeModal(); toast(x.message); adminToday($('aDate') ? $('aDate').value : ''); };
+  $('fxDate').onchange = function () {   // the check-out date follows the check-in date (same day, or next day if it was)
+    if (!this.value) return;
+    var next = $('fxOutDate').value > inDate, p = this.value.split('-'), d = new Date(+p[0], +p[1] - 1, +p[2] + 1), two = function (n) { return (n < 10 ? '0' : '') + n; };
+    inDate = this.value; $('fxOutDate').min = inDate;
+    $('fxOutDate').value = next ? d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) : inDate;
+  };
   $('fxSave').onclick = function () {
     if (!$('fxDate').value || !$('fxIn').value) return toast('Enter the date and check-in time', true);
-    api('saveAttendance', { empId: emp.empId, date: $('fxDate').value, inTime: $('fxIn').value, outTime: $('fxOut').value }).then(done, fail);
+    api('saveAttendance', { empId: emp.empId, date: $('fxDate').value, inTime: $('fxIn').value, outDate: $('fxOutDate').value, outTime: $('fxOut').value }).then(done, fail);
   };
   if (rec) armDelete($('fxDel'), function () { api('deleteAttendance', { empId: emp.empId, date: date }).then(done, fail); });
 }
