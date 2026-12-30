@@ -292,6 +292,8 @@ function fyOf(iso) { var y = +String(iso).slice(0, 4), m = +String(iso).slice(5,
 function nextDay(iso) { var p = iso.split('-'), d = new Date(+p[0], +p[1] - 1, +p[2] + 1); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
 /** "(31-12-26)" after a check-out time that was on the next day. */
 function outDay(x) { return x.outTime && x.outDate && x.outDate !== x.date ? ' <span class="sm mut">(' + dd(x.outDate) + ')</span>' : ''; }
+/** Check-out date for an "Out date" column in exports. */
+function outDateTx(x) { return x.outTime ? dd(x.outDate || x.date) : ''; }
 function today() { return (S.data && S.data.today) || localToday(); }
 function addMonths(m, n) { var p = m.split('-'), d = new Date(+p[0], +p[1] - 1 + n, 1); return d.getFullYear() + '-' + pad(d.getMonth() + 1); }
 
@@ -854,7 +856,7 @@ function drawToday(r) {
         { h: 'State', v: function (x) { return x.state; }, html: function (x) { return stateTag(x.state); } },
         { h: 'Status', v: function (x) { return x.status || ''; }, html: function (x) { return x.state === 'Leave' ? esc(x.status) : statusTag(x.status) + (x.leave ? ' <span class="sm mut">' + esc(x.leave) + '</span>' : ''); } },
         { h: 'In', v: function (x) { return x.inTime || ''; } },
-        { h: 'Out', v: function (x) { return x.outTime || ''; }, html: function (x) { return esc(x.outTime || '') + outDay(x); } },
+        { h: 'Out', v: function (x) { return x.outTime || ''; }, html: function (x) { return esc(x.outTime || '') + outDay({ date: r.date, outTime: x.outTime, outDate: x.outDate }); } },
         { h: 'Hours', v: function (x) { return parseFloat(x.hours) || 0; }, html: function (x) { return esc(x.hours || ''); }, cls: 'r' },
         { h: 'Mode', v: function (x) { return x.mode || ''; } },
         { h: 'Place', v: function (x) { return x.place || ''; } },
@@ -873,8 +875,8 @@ function drawToday(r) {
     $('tWfh').onclick = function () { markOD({ from: r.date, to: r.date, wfh: true }); };
     $('tOd').onclick = function () { markOD({ from: r.date, to: r.date }); };
     $('tCsv').onclick = function () {
-      downloadCsv('Attendance ' + dd(r.date), [['Date', 'EmpID', 'Name', 'Department', 'State', 'Status', 'In', 'Out', 'Hours', 'Mode', 'Place', 'Remarks']].concat(rows.map(function (x) {
-        return [dd(r.date), x.empId, x.name, x.dept, x.state, x.state !== 'Leave' && x.leave ? [x.status, x.leave].filter(Boolean).join(', ') : x.status, x.inTime, x.outTime, x.hours, x.mode, x.place, showRemarks(x.remarks)];
+      downloadCsv('Attendance ' + dd(r.date), [['Date', 'EmpID', 'Name', 'Department', 'State', 'Status', 'In', 'Out date', 'Out', 'Hours', 'Mode', 'Place', 'Remarks']].concat(rows.map(function (x) {
+        return [dd(r.date), x.empId, x.name, x.dept, x.state, x.state !== 'Leave' && x.leave ? [x.status, x.leave].filter(Boolean).join(', ') : x.status, x.inTime, outDateTx({ date: r.date, outTime: x.outTime, outDate: x.outDate }), x.outTime, x.hours, x.mode, x.place, showRemarks(x.remarks)];
       })));
     };
     wireRowLinks(function (empId) { var x = r.rows.filter(function (y) { return y.empId === empId; })[0]; editAttendance({ empId: empId, date: r.date, inTime: x.inTime, outTime: x.outTime, outDate: x.outDate, place: x.place, exists: !!x.inTime }); });
@@ -959,7 +961,7 @@ function employeeMonth(empId, month) {
     $('emPrev').onclick = function () { employeeMonth(empId, addMonths(r.month, -1)); };
     $('emNext').onclick = function () { employeeMonth(empId, addMonths(r.month, 1)); };
     $('emCsv').onclick = function () {
-      downloadCsv(r.employee.name + ' ' + r.month, [['Date', 'Day', 'Status', 'Note', 'In', 'Out', 'Hours', 'Place']].concat(r.days.map(function (x) { return [dd(x.date), x.day, x.kind, x.note, x.inTime, x.outTime, x.hours, x.place]; })));
+      downloadCsv(r.employee.name + ' ' + r.month, [['Date', 'Day', 'Status', 'Note', 'In', 'Out date', 'Out', 'Hours', 'Place']].concat(r.days.map(function (x) { return [dd(x.date), x.day, x.kind, x.note, x.inTime, outDateTx(x), x.outTime, x.hours, x.place]; })));
     };
     $('modal').querySelectorAll('[data-elv]').forEach(function (b) {
       b.onclick = function () { editLeaveOn(empId, b.dataset.elv, function () { employeeMonth(empId, r.month); }); };
@@ -1066,7 +1068,7 @@ function weekdayOf(d) { var p = d.split('-'); return new Date(+p[0], +p[1] - 1, 
 
 /** One employee-day: status code, colours, worked minutes split into basic and OT. */
 function dayInfo(d, C, R) {
-  var o = { date: d.date, code: '', fill: '', inTime: d.inTime || '', outTime: d.outTime || '', work: null, basic: null, ot: null, late: false, food: 0, kind: d.kind };
+  var o = { date: d.date, code: '', fill: '', inTime: d.inTime || '', outTime: d.outTime || '', outDate: d.outDate || '', nextOut: !!(d.outTime && d.outDate && d.outDate > d.date), work: null, basic: null, ot: null, late: false, food: 0, kind: d.kind };
   var offDay = offOn(C, d.date) || !!C.hol[d.date];
   if (d.inTime) {
     var a = mins(d.inTime), b = mins(d.outTime);
@@ -1183,7 +1185,7 @@ function drawRegister(r) {
   };
   var cellAttr = function (e, d) { return d.date <= r.today && d.kind !== '-' ? ' data-cell="' + esc(e.employee.empId) + '|' + d.date + '"' : ''; };
   var tip = function (d, o) {
-    return dd(d.date) + ' ' + d.day + ': ' + d.kind + (d.note ? ' (' + d.note + ')' : '') + (d.inTime ? '\nIn ' + d.inTime + (d.outTime ? ', Out ' + d.outTime : ', no check-out') +
+    return dd(d.date) + ' ' + d.day + ': ' + d.kind + (d.note ? ' (' + d.note + ')' : '') + (d.inTime ? '\nIn ' + d.inTime + (d.outTime ? ', Out ' + d.outTime + (o.nextOut ? ' on ' + dd(d.outDate) : '') : ', no check-out') +
       (o.work !== null ? '\nWorked ' + hm(o.work) + ' = ' + hm(o.basic) + ' basic + ' + (o.ot ? hm(o.otReal) + ' extra, counted as ' + hm(o.ot) + ' OT' : '0:00 OT') : '') + (d.place ? '\n' + d.place : '') : '');
   };
   var body = emps.map(function (e) {
@@ -1201,14 +1203,14 @@ function drawRegister(r) {
     var plain = function (cls, txt, d, o) { return '<td class="' + cls + (offOn(e.C || C, d.date) || (e.C || C).hol[d.date] ? ' off' : '') + '"' + cellAttr(e, d) + ' title="' + esc(tip(d, o)) + '">' + txt + '</td>'; };
     return row('Status', function (d, o) { return plain('cell st ' + kcls(o), esc(o.code), d, o); }, true) +
       row('In', function (d, o) { return plain('cell tm' + (o.late ? ' late' : ''), esc(o.inTime), d, o); }) +
-      row('Out', function (d, o) { return plain('cell tm' + (o.inTime && !o.outTime && d.date < r.today ? ' miss' : ''), esc(o.outTime || (o.inTime && d.date < r.today ? '?' : '')), d, o); }) +
+      row('Out', function (d, o) { return plain('cell tm' + (o.inTime && !o.outTime && d.date < r.today ? ' miss' : ''), esc(o.outTime || (o.inTime && d.date < r.today ? '?' : '')) + (o.nextOut ? '<sup>+1</sup>' : ''), d, o); }) +
       row('Work', function (d, o) { return plain('cell tm', o.basic !== null ? hm(o.basic) : '', d, o); }) +
       row('OT', function (d, o) { return plain('cell tm' + (o.ot ? ' ot' : ''), o.ot ? hm(o.ot) : '', d, o); });
   }).join('');
   var legend = '<div class="legend plain"><span><b class="k-P">P</b>Present</span><span><b class="k-P">WFH</b>Work from home (counted in P)</span><span><b class="k-OD">OD</b>On duty (site)</span><span><b class="k-HF">P1/2</b>Half day</span><span><b class="k-HF">P/CL</b>Half day worked, half day leave</span><span><b class="k-HF">WOP</b>Worked on off day</span>' +
     lcodes.map(function (k) { return '<span><b class="k-LV">' + esc(k) + '</b>' + esc(r.leaveCodes[k]) + '</span>'; }).join('') +
     '<span>Lv = all leave, SPL included</span><span><b class="k-A">A</b>Absent</span><span><b class="k-H">HD</b>Holiday</span><span><b class="k-WO">WO</b>Weekly off</span>' +
-    '<span>' + otRuleText(R) + ', otherwise it stays in Work. Click a cell to correct it, click Pen. to enter a penalty.</span></div>';
+    '<span><b>+1</b>Checked out the next day</span><span>' + otRuleText(R) + ', otherwise it stays in Work. Click a cell to correct it, click Pen. to enter a penalty.</span></div>';
   $('view').innerHTML = '<div class="bar"><button class="btn ghost" id="rPrev">◀</button><div class="f"><label>Month</label><input type="month" id="rMonth" value="' + r.month + '" max="' + r.today.slice(0, 7) + '"></div><button class="btn ghost" id="rNext"' + (r.month >= r.today.slice(0, 7) ? ' disabled' : '') + '>▶</button>' +
     '<div class="f"><label>Search</label><input id="rQ" placeholder="Name, ID, dept" value="' + esc(UI.q) + '"></div>' +
     '<div class="f"><label>View</label><select id="rMode"><option value="detail">Hours (status, in, out, work, OT)</option><option value="compact"' + (detail ? '' : ' selected') + '>Status only</option></select></div><span class="sp"></span>' +
@@ -1295,17 +1297,17 @@ function registerExcel(r, emps) {
   }));
   var cols = [9, 22, 14].concat(days.map(function () { return 5.5; })).concat(totHead.map(function () { return 8; }));
   var times = [[{ v: 'In / out times and hours ' + monthName(r.month), s: XS.title }], [],
-    ['Emp ID', 'Name', 'Date', 'Day', 'Status', 'In', 'Out', 'Worked', 'Work', 'OT', 'Late', 'Place'].map(function (h) { return { v: h, s: XS.head }; })];
+    ['Emp ID', 'Name', 'Date', 'Day', 'Status', 'In', 'Out date', 'Out', 'Worked', 'Work', 'OT', 'Late', 'Place'].map(function (h) { return { v: h, s: XS.head }; })];
   emps.forEach(function (e) {
     e.days.forEach(function (d, i) {
       var o = e.info[i]; if (!o.code && !o.inTime) return;
-      times.push([e.employee.empId, e.employee.name, dd(d.date), d.day, o.code, o.inTime, o.outTime, { v: hmNum(o.work), s: st(XS.left, { num: '[h]:mm' }) },
+      times.push([e.employee.empId, e.employee.name, dd(d.date), d.day, o.code, o.inTime, outDateTx(o), o.outTime, { v: hmNum(o.work), s: st(XS.left, { num: '[h]:mm' }) },
         { v: hmNum(o.basic), s: st(XS.left, { num: '[h]:mm' }) }, { v: hmNum(o.ot), s: st(XS.left, { num: '[h]:mm' }) }, o.late ? 'Late' : '', d.place || ''].map(function (v) { return typeof v === 'object' && v !== null ? v : { v: v, s: XS.left }; }));
     });
   });
   saveXlsx('Register ' + r.month, [
     { name: 'Register', rows: rows, cols: cols, freeze: { row: 3, col: 2 }, merges: ['A1:' + XL.col(Math.min(hdr.length - 1, 20)) + '1'], landscape: true },
-    { name: 'Daily times', rows: times, cols: [9, 22, 10, 6, 8, 8, 8, 9, 12, 8, 7, 24], freeze: { row: 3 } }
+    { name: 'Daily times', rows: times, cols: [9, 22, 10, 6, 8, 8, 10, 8, 9, 12, 8, 7, 24], freeze: { row: 3 } }
   ]);
 }
 
@@ -1322,7 +1324,7 @@ function statusReport(r, emps) {
   var B = { border: 'thin', h: 'center', sz: 9 };
   var offFill = function (d, e) { var c = (e && e.C) || C; return c.hol[d.date] ? 'FDF2E0' : offOn(c, d.date) ? 'F3F4F6' : ''; };
   rows.push([cell((S.company || '') + ' · Monthly register', { b: true, sz: 14 })]); merges.push('A1:' + lastCol + '1');
-  rows.push([cell(monthName(r.month) + '   (Work = up to ' + R.basicHours + ' h a day; ' + otRuleText(R) + ')', { b: true, sz: 11 })]); merges.push('A2:' + lastCol + '2');
+  rows.push([cell(monthName(r.month) + '   (Work = up to ' + R.basicHours + ' h a day; ' + otRuleText(R) + '; +1 under Out = checked out the next day)', { b: true, sz: 11 })]); merges.push('A2:' + lastCol + '2');
   var h = [cell('Employee', st(B, { b: true, h: 'left', fill: 'F8FAFB' })), cell('', st(B, { fill: 'F8FAFB' }))];
   days.forEach(function (d, i) { h[D0 + i] = cell(+d.date.slice(8) + '\n' + d.day.slice(0, 2), st(B, { b: true, wrap: true, fill: offFill(d) || 'F8FAFB' })); });
   ['P', 'OD', '½P', 'WOP', 'Lv', 'SPL', 'A', 'Late', 'Work hrs', 'OT hrs', 'Pen.', 'Total days', 'Food ₹'].forEach(function (t, i) { h[S0 + i] = cell(t, st(B, { b: true, wrap: true, fill: 'E2E8F0' })); });
@@ -1340,7 +1342,7 @@ function statusReport(r, emps) {
         var d = e.days[i], base = st(B, { fill: offFill(d, e) || undefined, top: edge && 'medium' }), v = '', x = null;
         if (li === 0) { v = o.code; x = CODE_STYLE[o.hl ? (o.base === 'A' ? 'A' : o.base ? 'P1/2' : '') : o.code] || (o.kind === 'Leave' ? { color: '1D4ED8', fill: 'F3F7FF' } : null); if (x) x = Object.assign({ b: true }, x); else x = { b: true }; }
         else if (li === 1) { v = o.inTime; if (o.late) x = { fill: 'FFF59D' }; }
-        else if (li === 2) { if (o.outTime) v = o.outTime; else if (o.inTime && d.date < r.today) { v = '?'; x = { color: 'B91C1C', b: true }; } }
+        else if (li === 2) { if (o.outTime) v = o.outTime + (o.nextOut ? '\n+1' : ''); else if (o.inTime && d.date < r.today) { v = '?'; x = { color: 'B91C1C', b: true }; } if (o.nextOut) x = { wrap: true }; }
         else if (li === 3) { if (o.basic !== null) v = hm(o.basic); }
         else { if (o.ot) { v = hm(o.ot); x = { color: '9A3412', b: true, fill: 'E5E7EB' }; } }
         if (x && !x.fill) delete x.fill;
@@ -1353,6 +1355,7 @@ function statusReport(r, emps) {
         });
       } else for (var k = 0; k < 13; k++) row[S0 + k] = cell('', st(B, { fill: 'F8FAFB' }));
       rows.push(row);
+      if (li === 2 && e.info.some(function (o) { return o.nextOut; })) heights[rows.length - 1] = 26;
     });
     merges.push('A' + top + ':A' + (top + 4));
     for (var k = 0; k < 13; k++) merges.push(XL.col(S0 + k) + top + ':' + XL.col(S0 + k) + (top + 4));
@@ -1596,25 +1599,39 @@ function markOD(o) {
   var t0 = o.from || today();
   var html = '<p class="mut sm">' + (o.wfh ? 'For days worked from home. It counts as present and shows as WFH in the register. For a range of dates, weekly offs, holidays and leave days are skipped. A day that already has attendance is changed to work from home and keeps its times.' : 'For work outside the office: site, client visit or travel. It counts as present and shows as OD in the register. For a range of dates, weekly offs, holidays and leave days are skipped. A day that already has attendance is changed to OD and keeps its times.') + '</p>' +
     '<label>Employee</label><select id="odE">' + (o.empId ? '' : '<option value="">Choose…</option>') + emps.map(function (u) { return '<option value="' + esc(u.empId) + '"' + (u.empId === o.empId ? ' selected' : '') + '>' + esc(u.name) + ' (' + esc(u.empId) + ')</option>'; }).join('') + '</select>' +
-    '<div class="two"><div><label>From</label><input type="date" id="odF" value="' + esc(t0) + '" max="' + today() + '"></div><div><label>To</label><input type="date" id="odT" value="' + esc(o.to || t0) + '" max="' + today() + '"></div>' +
-    '<div><label>Start time</label><input type="time" id="odIn"></div><div><label>End time</label><input type="time" id="odOut"></div></div>' +
+    '<div class="two"><div><label>First day</label><input type="date" id="odF" value="' + esc(t0) + '" max="' + today() + '"></div><div><label>Last day</label><input type="date" id="odT" value="' + esc(o.to || t0) + '" max="' + today() + '"></div>' +
+    '<div><label>Check-in time</label><input type="time" id="odIn"></div><div></div>' +
+    '<div><label id="odOL">Check-out date</label><input type="date" id="odOD"></div><div><label>Check-out time</label><input type="time" id="odOut"></div></div>' +
+    '<div class="hint" id="odH"></div>' +
     (o.wfh ? '' : '<label>Place of duty</label><input id="odP" list="odSites" maxlength="60" placeholder="e.g. client site name"><datalist id="odSites">' + sites.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>') +
     '<label>Note (optional)</label><input id="odN" maxlength="120"' + (o.wfh ? '' : ' placeholder="e.g. Machine installation"') + '>';
   modal(o.wfh ? 'Mark work from home' : 'Mark OD (on duty)', html, {
     saveText: o.wfh ? 'Mark WFH' : 'Mark OD',
     save: function () {
-      var q = { empId: val('odE'), from: val('odF'), to: val('odT') || val('odF'), inTime: val('odIn'), outTime: val('odOut'), place: o.wfh ? '' : val('odP'), note: val('odN') };
+      var q = { empId: val('odE'), from: val('odF'), to: val('odT') || val('odF'), inTime: val('odIn'), outDate: val('odIn') && val('odOut') ? val('odOD') : '', outTime: val('odOut'), place: o.wfh ? '' : val('odP'), note: val('odN') };
       if (!q.empId) throw new Error('Choose the employee');
+      if (!q.outDate && val('odOD') > q.to) throw new Error('Enter the check-in and check-out times');
       if (!o.wfh && !q.place) throw new Error('Enter the place of duty');
       return api(o.wfh ? 'adminMarkWFH' : 'adminMarkOD', q).then(function (d) { if (o.back) setTimeout(o.back, 50); return d.message; });
     }
   });
+  // Check-out date: the last day, or the next day when the end time is before the start time; the admin can change it.
+  var showOut = function () {
+    var a = val('odIn'), b = val('odOut'), last = val('odT') || val('odF'); if (!last) return;
+    $('odOD').min = last; $('odOD').max = nextDay(last); $('odOD').value = a && b && b < a ? nextDay(last) : last; showHint();
+  };
+  var showHint = function () {
+    var last = val('odT') || val('odF'), many = val('odF') < last, next = val('odOD') > last;
+    $('odOL').textContent = many ? 'Check-out date (last day)' : 'Check-out date';
+    $('odH').textContent = next ? (many ? 'Every day in this range is checked out the next day' : 'Checked out the next day') + '. The hours count on the check-in date.' : 'If they finished after midnight, the check-out date is the next day.';
+  };
+  $('odOD').onchange = showHint; $('odIn').onchange = $('odOut').onchange = $('odT').onchange = showOut;
   var setShift = function () {
     var e = (S.data.employees || []).filter(function (x) { return x.empId === val('odE'); })[0];
-    $('odIn').value = (e && e.shiftStart) || ''; $('odOut').value = (e && e.shiftEnd) || '';
+    $('odIn').value = (e && e.shiftStart) || ''; $('odOut').value = (e && e.shiftEnd) || ''; showOut();
   };
   $('odE').onchange = setShift; setShift();
-  $('odF').onchange = function () { if (!val('odT') || val('odT') < val('odF')) $('odT').value = val('odF'); };
+  $('odF').onchange = function () { if (!val('odT') || val('odT') < val('odF')) $('odT').value = val('odF'); showOut(); };
 }
 /** Opens the approved leave covering this employee and date for editing. */
 function editLeaveOn(empId, date, back) {
