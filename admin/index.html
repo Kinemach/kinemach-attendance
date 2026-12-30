@@ -831,12 +831,12 @@ function drawToday(r) {
   byName(r.rows);
   {
     var c = r.counts, absentLabel = r.date === r.today ? 'Not marked' : 'Absent';
-    var tiles = [['all', c.total, 'Employees'], ['present', c.present, 'Present'], ['late', c.late, 'Late'], ['site', c.onSite, 'On site'],
+    var tiles = [['all', c.total, 'Employees'], ['present', c.present, 'Present'], ['late', c.late, 'Late'], ['site', c.onSite, 'On site'], ['wfh', c.wfh || 0, 'Work from home'],
       ['out', c.checkedOut, 'Checked out'], ['leave', c.leave, 'On leave'], ['nm', c.notMarked, absentLabel]];
     var f = UI.filter;
     var rows = r.rows.filter(function (x) {
       if (!matches(UI.q, [x.empId, x.name, x.dept, x.place])) return false;
-      if (f === 'present') return x.inTime; if (f === 'late') return x.status === 'Late'; if (f === 'site') return x.mode === 'Site';
+      if (f === 'present') return x.inTime; if (f === 'late') return x.status === 'Late'; if (f === 'site') return x.mode === 'Site'; if (f === 'wfh') return x.mode === 'WFH';
       if (f === 'out') return x.outTime; if (f === 'leave') return x.state === 'Leave'; if (f === 'nm') return x.state === 'Absent' || x.state === 'Not marked';
       return true;
     });
@@ -844,7 +844,7 @@ function drawToday(r) {
       '<button class="btn ghost" id="tPrev">◀ Previous day</button><button class="btn ghost" id="tNext"' + (r.date >= r.today ? ' disabled' : '') + '>Next day ▶</button>' +
       '<button class="btn ghost" id="tToday">Today</button>' +
       '<div class="f"><label>Search</label><input id="tQ" placeholder="Name, ID, dept, place" value="' + esc(UI.q) + '"></div><span class="sp"></span>' +
-      '<button class="btn ghost" id="tCsv">Export Excel</button><button class="btn ghost" id="tLv" title="Record leave without an application">+ Mark leave</button><button class="btn ghost" id="tOd" title="Record on duty (OD) work outside the office">+ Mark OD</button><button class="btn" id="tAdd">+ Add / correct attendance</button></div>' +
+      '<button class="btn ghost" id="tCsv">Export Excel</button><button class="btn ghost" id="tLv" title="Record leave without an application">+ Mark leave</button><button class="btn ghost" id="tOd" title="Record on duty (OD) work outside the office">+ Mark OD</button><button class="btn ghost" id="tWfh" title="Record a day worked from home">+ Mark WFH</button><button class="btn" id="tAdd">+ Add / correct attendance</button></div>' +
       '<p class="mut" style="margin:-4px 0 12px">' + esc(dd(r.date) + ', ' + r.day + ' · ' + r.dayType) + '</p>' +
       '<div class="tiles">' + tiles.map(function (t) { return '<div class="tile click' + (f === t[0] ? ' sel' : '') + '" data-f="' + t[0] + '"><b>' + t[1] + '</b><span>' + t[2] + '</span></div>'; }).join('') + '</div>' +
       table('tTable', [
@@ -859,7 +859,7 @@ function drawToday(r) {
         { h: 'Mode', v: function (x) { return x.mode || ''; } },
         { h: 'Place', v: function (x) { return x.place || ''; } },
         { h: 'Remarks', v: function (x) { return showRemarks(x.remarks); }, html: function (x) { return '<span class="sm mut">' + esc(showRemarks(x.remarks)) + '</span>'; } },
-        { h: '', html: function (x) { return (!x.inTime && (x.state === 'Absent' || x.state === 'Not marked') ? '<button class="btn ghost sm" data-mlv="' + esc(x.empId) + '" title="Mark leave for this day">Mark leave</button><button class="btn ghost sm" data-mod="' + esc(x.empId) + '" title="Mark on duty (OD) for this day">Mark OD</button>' : '') + (x.state === 'Leave' || x.leave ? '<button class="btn ghost sm" data-elv="' + esc(x.empId) + '" title="Change or cancel this leave">Edit leave</button>' : '') + (x.state === 'Off' && !x.inTime ? '' : '<button class="btn ghost sm" data-edit="' + esc(x.empId) + '">' + (x.inTime ? 'Edit' : 'Add') + '</button>'); }, cls: 'act' }
+        { h: '', html: function (x) { return (!x.inTime && (x.state === 'Absent' || x.state === 'Not marked') ? '<button class="btn ghost sm" data-mlv="' + esc(x.empId) + '" title="Mark leave for this day">Mark leave</button><button class="btn ghost sm" data-mod="' + esc(x.empId) + '" title="Mark on duty (OD) for this day">Mark OD</button><button class="btn ghost sm" data-mwfh="' + esc(x.empId) + '" title="Mark work from home for this day">Mark WFH</button>' : '') + (x.state === 'Leave' || x.leave ? '<button class="btn ghost sm" data-elv="' + esc(x.empId) + '" title="Change or cancel this leave">Edit leave</button>' : '') + (x.state === 'Off' && !x.inTime ? '' : '<button class="btn ghost sm" data-edit="' + esc(x.empId) + '">' + (x.inTime ? 'Edit' : 'Add') + '</button>'); }, cls: 'act' }
       ], rows, 'No employees match');
     $('view').innerHTML = html;
     $('tDate').onchange = function () { if (this.value) { UI.date = this.value; RENDER.today(); } };
@@ -870,6 +870,7 @@ function drawToday(r) {
     $('view').querySelectorAll('.tile[data-f]').forEach(function (t) { t.onclick = function () { UI.filter = t.dataset.f; drawToday(r); }; });
     $('tAdd').onclick = function () { editAttendance({ date: r.date }); };
     $('tLv').onclick = function () { markLeave({ from: r.date, to: r.date }); };
+    $('tWfh').onclick = function () { markOD({ from: r.date, to: r.date, wfh: true }); };
     $('tOd').onclick = function () { markOD({ from: r.date, to: r.date }); };
     $('tCsv').onclick = function () {
       downloadCsv('Attendance ' + dd(r.date), [['Date', 'EmpID', 'Name', 'Department', 'State', 'Status', 'In', 'Out', 'Hours', 'Mode', 'Place', 'Remarks']].concat(rows.map(function (x) {
@@ -881,6 +882,7 @@ function drawToday(r) {
     $('view').onclick = function (ev) {
       var m = ev.target.closest('[data-mlv]'); if (m) { markLeave({ empId: m.dataset.mlv, from: r.date, to: r.date }); return; }
       var od = ev.target.closest('[data-mod]'); if (od) { markOD({ empId: od.dataset.mod, from: r.date, to: r.date }); return; }
+      var wf = ev.target.closest('[data-mwfh]'); if (wf) { markOD({ empId: wf.dataset.mwfh, from: r.date, to: r.date, wfh: true }); return; }
       var el = ev.target.closest('[data-elv]'); if (el) { editLeaveOn(el.dataset.elv, r.date); return; }
       rowClick.call(this, ev);
     };
@@ -951,7 +953,7 @@ function employeeMonth(empId, month) {
       r.days.map(function (x) {
         var canEdit = x.date <= r.today && x.kind !== '-';
         return '<tr><td>' + dd(x.date) + '</td><td>' + x.day + '</td><td>' + kindTag(x.kind) + (x.note ? ' <span class="sm mut">' + esc(x.note) + '</span>' : '') + '</td><td>' + esc(x.inTime || '') + '</td><td>' + esc(x.outTime || '') + outDay(x) + '</td><td class="r">' + esc(x.hours || '') + '</td><td>' + esc(x.place || '') + '</td>' +
-          '<td class="act">' + (canEdit && !x.inTime && (x.kind === 'Absent' || x.kind === 'Not marked') ? '<button class="btn ghost sm" data-lv="' + x.date + '" title="Mark leave for this day">Leave</button><button class="btn ghost sm" data-od="' + x.date + '" title="Mark on duty (OD) for this day">OD</button>' : '') + (x.kind === 'Leave' || x.half ? '<button class="btn ghost sm" data-elv="' + x.date + '" title="Change or cancel this leave">Edit leave</button>' : '') + (canEdit ? '<button class="btn ghost sm" data-d="' + x.date + '">' + (x.inTime ? 'Edit' : 'Add') + '</button>' : '') + '</td></tr>';
+          '<td class="act">' + (canEdit && !x.inTime && (x.kind === 'Absent' || x.kind === 'Not marked') ? '<button class="btn ghost sm" data-lv="' + x.date + '" title="Mark leave for this day">Leave</button><button class="btn ghost sm" data-od="' + x.date + '" title="Mark on duty (OD) for this day">OD</button><button class="btn ghost sm" data-wfh="' + x.date + '" title="Mark work from home for this day">WFH</button>' : '') + (x.kind === 'Leave' || x.half ? '<button class="btn ghost sm" data-elv="' + x.date + '" title="Change or cancel this leave">Edit leave</button>' : '') + (canEdit ? '<button class="btn ghost sm" data-d="' + x.date + '">' + (x.inTime ? 'Edit' : 'Add') + '</button>' : '') + '</td></tr>';
       }).join('') + '</tbody></table></div>';
     modal(r.employee.name + ' (' + r.employee.empId + ')' + (r.employee.dept ? ' · ' + r.employee.dept : ''), html, { wide: true, noFocus: true });
     $('emPrev').onclick = function () { employeeMonth(empId, addMonths(r.month, -1)); };
@@ -961,6 +963,9 @@ function employeeMonth(empId, month) {
     };
     $('modal').querySelectorAll('[data-elv]').forEach(function (b) {
       b.onclick = function () { editLeaveOn(empId, b.dataset.elv, function () { employeeMonth(empId, r.month); }); };
+    });
+    $('modal').querySelectorAll('[data-wfh]').forEach(function (b) {
+      b.onclick = function () { markOD({ empId: empId, from: b.dataset.wfh, to: b.dataset.wfh, wfh: true, back: function () { employeeMonth(empId, r.month); } }); };
     });
     $('modal').querySelectorAll('[data-od]').forEach(function (b) {
       b.onclick = function () { markOD({ empId: empId, from: b.dataset.od, to: b.dataset.od, back: function () { employeeMonth(empId, r.month); } }); };
@@ -1021,26 +1026,31 @@ function calInfo() {
 function calFor(C, emp) {
   var w = emp && emp.weeklyOff, st = emp ? mins(emp.shiftStart) : -1, en = emp ? mins(emp.shiftEnd) : -1;
   var opt = (emp && emp.optHolidays) || [];
-  if (!w && st < 0 && !opt.length) return C;
+  var wfh = (emp && emp.wfhDays) || '';
+  if (!w && st < 0 && !opt.length && !wfh) return C;
   var hol = C.hol;
   if (opt.length) { hol = {}; for (var k in C.hol) hol[k] = C.hol[k]; var names = {}; (S.data.holidays || []).forEach(function (h) { names[h.date] = h.name; }); opt.forEach(function (d) { hol[d] = names[d] || 'Holiday'; }); }
   var off = C.off;
   if (w) { off = {}; if (!/^none$/i.test(w)) String(w).split(',').forEach(function (d) { var i = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'].indexOf(d.trim().toLowerCase()); if (i >= 0) off[i] = 1; }); }
   var o = { off: off, hol: hol, lateAfter: C.lateAfter, grace: C.grace, start: C.start, end: C.end, shiftMins: C.shiftMins };
+  if (wfh) { o.wfh = {}; o.wfhFrom = emp.wfhFrom || ''; wfh.split(',').forEach(function (d) { o.wfh[WEEKDAYS.indexOf(d.trim())] = 1; }); }
   if (st >= 0) {
     o.start = st; o.lateAfter = st + (C.grace || 0);
     if (en >= 0) { o.end = en; o.shiftMins = en > st ? en - st : en + 1440 - st; }
   }
   return o;
 }
+var WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 /** Shift as text, e.g. "09:30-18:30". */
 function shiftText(e) { return e && e.shiftStart ? e.shiftStart + '-' + (e.shiftEnd || '') : ''; }
+/** Weekly off on this date? A work from home day is a working day from its start date, even if it is also a weekly off. */
+function offOn(C, d) { var w = weekdayOf(d); return !!C.off[w] && !(C.wfh && C.wfh[w] && d >= C.wfhFrom); }
 function weekdayOf(d) { var p = d.split('-'); return new Date(+p[0], +p[1] - 1, +p[2]).getDay(); }
 
 /** One employee-day: status code, colours, worked minutes split into basic and OT. */
 function dayInfo(d, C, R) {
   var o = { date: d.date, code: '', fill: '', inTime: d.inTime || '', outTime: d.outTime || '', work: null, basic: null, ot: null, late: false, food: 0, kind: d.kind };
-  var offDay = !!C.off[weekdayOf(d.date)] || !!C.hol[d.date];
+  var offDay = offOn(C, d.date) || !!C.hol[d.date];
   if (d.inTime) {
     var a = mins(d.inTime), b = mins(d.outTime);
     // After a first-half leave the day starts at the middle of the shift.
@@ -1051,6 +1061,7 @@ function dayInfo(d, C, R) {
     if (offDay) { o.code = half ? 'WOP1/2' : 'WOP'; o.fill = 'FFFF00'; }
     else if (half) { o.code = 'P1/2'; o.fill = 'FFFF00'; }
     else if (R.siteIsOD && d.mode === 'Site') { o.code = 'OD'; o.fill = '00B0F0'; }
+    else if (d.mode === 'WFH') o.code = 'WFH';
     else o.code = 'P';
     if (o.work !== null) {
       var cap = C.shiftMins || R.basicHours * 60, extra = offDay && R.offDayAllOt ? o.work : Math.max(0, o.work - cap);
@@ -1080,7 +1091,7 @@ function monthTotals(days, R, penalty) {
     if (o.hl) {
       if (o.base === 'P') t.half++; else if (o.base === 'OD') t.OD += 0.5; else if (o.base === 'A') t.A += 0.5;
       o.hl.forEach(function (c) { t.leave[c] = (t.leave[c] || 0) + 0.5; if (c === 'LOP') t.lop += 0.5; else t.leaveDays += 0.5; });
-    } else if (o.code === 'P') t.P++; else if (o.code === 'OD') t.OD++; else if (o.code === 'HD') t.HD++; else if (o.code === 'WO') t.WO++;
+    } else if (o.code === 'P' || o.code === 'WFH') t.P++; else if (o.code === 'OD') t.OD++; else if (o.code === 'HD') t.HD++; else if (o.code === 'WO') t.WO++;
     else if (o.code === 'P1/2') t.half++; else if (/^WOP/.test(o.code)) t.WOP += o.code === 'WOP' ? 1 : 0.5; else if (o.code === 'A') t.A++;
     else if (o.kind === 'Leave') { t.leave[o.code] = (t.leave[o.code] || 0) + 1; if (o.code === 'LOP') t.lop++; else t.leaveDays++; }
     if (o.late) t.late++;
@@ -1132,7 +1143,7 @@ function prepMonth(r) {
   r.employees.forEach(function (e) { Object.keys(e.tot.leave).forEach(function (k) { if (!r.leaveCodes[k]) r.leaveCodes[k] = k; }); });
   return r;
 }
-var KCLS = { 'P': 'k-P', 'OD': 'k-OD', 'P1/2': 'k-HF', 'WOP': 'k-HF', 'WOP1/2': 'k-HF', 'HD': 'k-H', 'WO': 'k-WO', 'A': 'k-A' };
+var KCLS = { 'P': 'k-P', 'WFH': 'k-P', 'OD': 'k-OD', 'P1/2': 'k-HF', 'WOP': 'k-HF', 'WOP1/2': 'k-HF', 'HD': 'k-H', 'WO': 'k-WO', 'A': 'k-A' };
 function kcls(o) { return o.hl ? (o.base === 'A' ? 'k-A' : o.base ? 'k-HF' : 'k-LV') : KCLS[o.code] || (o.kind === 'Leave' ? 'k-LV' : ''); }
 function drawRegister(r) {
   if (!r.C) prepMonth(r);
@@ -1160,7 +1171,7 @@ function drawRegister(r) {
     var name = '<a href="#" data-emp="' + esc(e.employee.empId) + '">' + esc(e.employee.name) + '</a> <span class="mut sm">' + esc(e.employee.empId) + '</span>' + (detail && e.employee.dept ? '<br><span class="mut sm">' + esc(e.employee.dept) + '</span>' : '');
     if (!detail) {
       return '<tr><td class="nm">' + name + '</td>' + e.days.map(function (d, i) {
-        var o = e.info[i], cls = (cellAttr(e, d) ? 'cell ' : '') + kcls(o) + ((e.C || C).off[weekdayOf(d.date)] || (e.C || C).hol[d.date] ? ' off' : '');
+        var o = e.info[i], cls = (cellAttr(e, d) ? 'cell ' : '') + kcls(o) + (offOn(e.C || C, d.date) || (e.C || C).hol[d.date] ? ' off' : '');
         return '<td class="' + cls + '" title="' + esc(tip(d, o)) + '"' + cellAttr(e, d) + '>' + esc(o.code) + (o.late ? '<sup class="lt">L</sup>' : '') + (o.inTime && !o.outTime && d.date < r.today ? '<sup style="color:var(--bad)">*</sup>' : '') + '</td>';
       }).join('') + sumCells(e.tot, 1, e) + '</tr>';
     }
@@ -1168,14 +1179,14 @@ function drawRegister(r) {
       return '<tr class="' + (first ? 'blk' : '') + '">' + (first ? '<td class="nm" rowspan="5">' + name + '</td>' : '') + '<td class="rl">' + label + '</td>' +
         e.days.map(function (d, i) { var o = e.info[i]; return fn(d, o); }).join('') + (first ? sumCells(e.tot, 5, e) : '') + '</tr>';
     };
-    var plain = function (cls, txt, d, o) { return '<td class="' + cls + ((e.C || C).off[weekdayOf(d.date)] || (e.C || C).hol[d.date] ? ' off' : '') + '"' + cellAttr(e, d) + ' title="' + esc(tip(d, o)) + '">' + txt + '</td>'; };
+    var plain = function (cls, txt, d, o) { return '<td class="' + cls + (offOn(e.C || C, d.date) || (e.C || C).hol[d.date] ? ' off' : '') + '"' + cellAttr(e, d) + ' title="' + esc(tip(d, o)) + '">' + txt + '</td>'; };
     return row('Status', function (d, o) { return plain('cell st ' + kcls(o), esc(o.code), d, o); }, true) +
       row('In', function (d, o) { return plain('cell tm' + (o.late ? ' late' : ''), esc(o.inTime), d, o); }) +
       row('Out', function (d, o) { return plain('cell tm' + (o.inTime && !o.outTime && d.date < r.today ? ' miss' : ''), esc(o.outTime || (o.inTime && d.date < r.today ? '?' : '')), d, o); }) +
       row('Work', function (d, o) { return plain('cell tm', o.basic !== null ? hm(o.basic) : '', d, o); }) +
       row('OT', function (d, o) { return plain('cell tm' + (o.ot ? ' ot' : ''), o.ot ? hm(o.ot) : '', d, o); });
   }).join('');
-  var legend = '<div class="legend plain"><span><b class="k-P">P</b>Present</span><span><b class="k-OD">OD</b>On duty (site)</span><span><b class="k-HF">P1/2</b>Half day</span><span><b class="k-HF">P/CL</b>Half day worked, half day leave</span><span><b class="k-HF">WOP</b>Worked on off day</span>' +
+  var legend = '<div class="legend plain"><span><b class="k-P">P</b>Present</span><span><b class="k-P">WFH</b>Work from home (counted in P)</span><span><b class="k-OD">OD</b>On duty (site)</span><span><b class="k-HF">P1/2</b>Half day</span><span><b class="k-HF">P/CL</b>Half day worked, half day leave</span><span><b class="k-HF">WOP</b>Worked on off day</span>' +
     lcodes.map(function (k) { return '<span><b class="k-LV">' + esc(k) + '</b>' + esc(r.leaveCodes[k]) + '</span>'; }).join('') +
     '<span><b class="k-A">A</b>Absent</span><span><b class="k-H">HD</b>Holiday</span><span><b class="k-WO">WO</b>Weekly off</span>' +
     '<span>OT = time above ' + R.basicHours + ' h when it is at least ' + R.otMinHours + ' h, otherwise it stays in Work. Click a cell to correct it, click Pen. to enter a penalty.</span></div>';
@@ -1281,7 +1292,7 @@ function registerExcel(r, emps) {
 
 /** The monthly register exactly as on screen: per employee Status / In / Out / Work / OT rows, totals on the right. */
 var CODE_STYLE = {
-  'P': { color: '15803D' }, 'OD': { color: '0369A1', fill: 'E0F4FD' }, 'P1/2': { color: '854D0E', fill: 'FEF9C3' }, 'WOP': { color: '854D0E', fill: 'FEF9C3' },
+  'P': { color: '15803D' }, 'WFH': { color: '15803D' }, 'OD': { color: '0369A1', fill: 'E0F4FD' }, 'P1/2': { color: '854D0E', fill: 'FEF9C3' }, 'WOP': { color: '854D0E', fill: 'FEF9C3' },
   'WOP1/2': { color: '854D0E', fill: 'FEF9C3' }, 'HD': { color: 'B45309' }, 'WO': { color: '94A3B8' }, 'A': { color: 'B91C1C', fill: 'FFF5F5' }
 };
 function statusReport(r, emps) {
@@ -1290,7 +1301,7 @@ function statusReport(r, emps) {
   var rows = [], merges = [], heights = [];
   var cell = function (v, s) { return { v: v, s: s }; };
   var B = { border: 'thin', h: 'center', sz: 9 };
-  var offFill = function (d, e) { var c = (e && e.C) || C; return c.hol[d.date] ? 'FDF2E0' : c.off[weekdayOf(d.date)] ? 'F3F4F6' : ''; };
+  var offFill = function (d, e) { var c = (e && e.C) || C; return c.hol[d.date] ? 'FDF2E0' : offOn(c, d.date) ? 'F3F4F6' : ''; };
   rows.push([cell((S.company || '') + ' · Monthly register', { b: true, sz: 14 })]); merges.push('A1:' + lastCol + '1');
   rows.push([cell(monthName(r.month) + '   (Work = up to ' + R.basicHours + ' h a day; OT = time above ' + R.basicHours + ' h when it is at least ' + R.otMinHours + ' h)', { b: true, sz: 11 })]); merges.push('A2:' + lastCol + '2');
   var h = [cell('Employee', st(B, { b: true, h: 'left', fill: 'F8FAFB' })), cell('', st(B, { fill: 'F8FAFB' }))];
@@ -1328,7 +1339,7 @@ function statusReport(r, emps) {
     for (var k = 0; k < 12; k++) merges.push(XL.col(S0 + k) + top + ':' + XL.col(S0 + k) + (top + 4));
   });
   rows.push([]);
-  var legend = 'P Present · OD On duty (site) · P1/2 Half day · P/CL Half day worked, half day leave · WOP Worked on off day · ' + lcodes.map(function (k) { return k + ' ' + r.leaveCodes[k]; }).join(' · ') +
+  var legend = 'P Present · WFH Work from home (counted in P) · OD On duty (site) · P1/2 Half day · P/CL Half day worked, half day leave · WOP Worked on off day · ' + lcodes.map(function (k) { return k + ' ' + r.leaveCodes[k]; }).join(' · ') +
     ' · A Absent · HD Holiday · WO Weekly off · Yellow In = late · ? = no check-out. Total days = P + OD + HD + WO + WOP + paid leave + half of ½P - Pen. Food ₹' + R.foodAmount + ' per OT day.';
   rows.push([cell(legend, { sz: 9, color: '475569', wrap: true, v: 'top' })]); merges.push('A' + rows.length + ':' + lastCol + rows.length); heights[rows.length - 1] = 30;
   rows.forEach(function (row) { row.forEach(function (c) { if (c && c.s) { c.s = Object.assign({}, c.s); delete c.s.color; delete c.s.fill; } }); });
@@ -1564,19 +1575,19 @@ function markOD(o) {
   var emps = activeEmps().slice().sort(function (a, b) { return a.name.localeCompare(b.name); });
   var sites = (S.data.locations || []).filter(function (l) { return l.type === 'Site'; }).map(function (l) { return l.name; });
   var t0 = o.from || today();
-  var html = '<p class="mut sm">For work outside the office: site, client visit or travel. It counts as present and shows as OD in the register. For a range of dates, weekly offs, holidays and leave days are skipped. A day that already has attendance is changed to OD and keeps its times.</p>' +
+  var html = '<p class="mut sm">' + (o.wfh ? 'For days worked from home. It counts as present and shows as WFH in the register. For a range of dates, weekly offs, holidays and leave days are skipped. A day that already has attendance is changed to work from home and keeps its times.' : 'For work outside the office: site, client visit or travel. It counts as present and shows as OD in the register. For a range of dates, weekly offs, holidays and leave days are skipped. A day that already has attendance is changed to OD and keeps its times.') + '</p>' +
     '<label>Employee</label><select id="odE">' + (o.empId ? '' : '<option value="">Choose…</option>') + emps.map(function (u) { return '<option value="' + esc(u.empId) + '"' + (u.empId === o.empId ? ' selected' : '') + '>' + esc(u.name) + ' (' + esc(u.empId) + ')</option>'; }).join('') + '</select>' +
     '<div class="two"><div><label>From</label><input type="date" id="odF" value="' + esc(t0) + '" max="' + today() + '"></div><div><label>To</label><input type="date" id="odT" value="' + esc(o.to || t0) + '" max="' + today() + '"></div>' +
     '<div><label>Start time</label><input type="time" id="odIn"></div><div><label>End time</label><input type="time" id="odOut"></div></div>' +
-    '<label>Place of duty</label><input id="odP" list="odSites" maxlength="60" placeholder="e.g. client site name"><datalist id="odSites">' + sites.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>' +
-    '<label>Note (optional)</label><input id="odN" maxlength="120" placeholder="e.g. Machine installation">';
-  modal('Mark OD (on duty)', html, {
-    saveText: 'Mark OD',
+    (o.wfh ? '' : '<label>Place of duty</label><input id="odP" list="odSites" maxlength="60" placeholder="e.g. client site name"><datalist id="odSites">' + sites.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist>') +
+    '<label>Note (optional)</label><input id="odN" maxlength="120"' + (o.wfh ? '' : ' placeholder="e.g. Machine installation"') + '>';
+  modal(o.wfh ? 'Mark work from home' : 'Mark OD (on duty)', html, {
+    saveText: o.wfh ? 'Mark WFH' : 'Mark OD',
     save: function () {
-      var q = { empId: val('odE'), from: val('odF'), to: val('odT') || val('odF'), inTime: val('odIn'), outTime: val('odOut'), place: val('odP'), note: val('odN') };
+      var q = { empId: val('odE'), from: val('odF'), to: val('odT') || val('odF'), inTime: val('odIn'), outTime: val('odOut'), place: o.wfh ? '' : val('odP'), note: val('odN') };
       if (!q.empId) throw new Error('Choose the employee');
-      if (!q.place) throw new Error('Enter the place of duty');
-      return api('adminMarkOD', q).then(function (d) { if (o.back) setTimeout(o.back, 50); return d.message; });
+      if (!o.wfh && !q.place) throw new Error('Enter the place of duty');
+      return api(o.wfh ? 'adminMarkWFH' : 'adminMarkOD', q).then(function (d) { if (o.back) setTimeout(o.back, 50); return d.message; });
     }
   });
   var setShift = function () {
@@ -2195,6 +2206,7 @@ RENDER.employees = function () {
       { h: 'Join date', v: function (e) { return e.join || ''; }, html: function (e) { return dd(e.join); } },
       { h: 'Shift', v: function (e) { return shiftText(e); } },
       { h: 'Weekly off', v: function (e) { return e.weeklyOff || ''; }, html: function (e) { return e.weeklyOff ? esc(e.weeklyOff === 'None' ? 'No weekly off' : e.weeklyOff.replace(/,/g, ', ')) : '<span class="mut">' + esc((S.data.settings || {}).WeeklyOff || '-') + ' (company)</span>'; } },
+      { h: 'Work from home', v: function (e) { return e.wfhDays || ''; }, html: function (e) { return e.wfhDays ? esc(e.wfhDays.replace(/,/g, ', ')) + (e.wfhFrom > today() ? ' <span class="mut sm">from ' + dd(e.wfhFrom) + '</span>' : '') : ''; } },
       { h: 'Phone', v: function (e) { return e.phoneLocked ? 1 : 0; }, html: function (e) { return e.phoneLocked ? 'Locked to a phone' : '<span class="mut">Not signed in yet</span>'; } },
       { h: '', cls: 'act', html: function (e) { return (e.phoneLocked ? '<button class="btn ghost sm" data-reset="' + esc(e.empId) + '">Reset phone</button>' : '') + '<button class="btn ghost sm" data-bal="' + esc(e.empId) + '">Leave balance</button><button class="btn sm" data-edit="' + esc(e.empId) + '">Edit</button>'; } }
     ]), list, 'No employees') + '<p class="mut sm">' + act + ' active of ' + total + '. Employees are never deleted; set them inactive so their history stays.</p>';
@@ -2202,7 +2214,7 @@ RENDER.employees = function () {
   $('eIn').onchange = function () { UI.empInactive = this.checked; RENDER.employees(); };
   $('eAdd').onclick = function () { editEmployee(null); };
   $('eMach').onclick = readMachineUsers;
-  $('eCsv').onclick = function () { downloadCsv('Employees', [['EmpID', 'EmployeeNo', 'MachineID', 'Name', 'Designation', 'Department', 'HOD of', 'Role', 'Active', 'JoinDate', 'Shift', 'WeeklyOff', 'PhoneLocked']].concat(list.map(function (e) { return [e.empId, e.empNo || '', e.bioId || e.empId, e.name, e.designation || '', e.dept, (e.hodOf || []).join(', '), e.role, e.active ? 'Y' : 'N', dd(e.join), shiftText(e), e.weeklyOff || 'Company: ' + ((S.data.settings || {}).WeeklyOff || ''), e.phoneLocked ? 'Y' : 'N']; }))); };
+  $('eCsv').onclick = function () { downloadCsv('Employees', [['EmpID', 'EmployeeNo', 'MachineID', 'Name', 'Designation', 'Department', 'HOD of', 'Role', 'Active', 'JoinDate', 'Shift', 'WeeklyOff', 'WorkFromHome', 'WorkFromHomeSince', 'PhoneLocked']].concat(list.map(function (e) { return [e.empId, e.empNo || '', e.bioId || e.empId, e.name, e.designation || '', e.dept, (e.hodOf || []).join(', '), e.role, e.active ? 'Y' : 'N', dd(e.join), shiftText(e), e.weeklyOff || 'Company: ' + ((S.data.settings || {}).WeeklyOff || ''), e.wfhDays || '', e.wfhFrom ? dd(e.wfhFrom) : '', e.phoneLocked ? 'Y' : 'N']; }))); };
   $('view').onclick = function (ev) {
     var a = ev.target.closest('[data-emp]'); if (a) { ev.preventDefault(); employeeMonth(a.dataset.emp, ''); return; }
     var b = ev.target.closest('[data-edit]'); if (b) { editEmployee(S.data.employees.filter(function (e) { return e.empId === b.dataset.edit; })[0]); return; }
@@ -2260,7 +2272,7 @@ function editEmployee(e, fill, added) {
   var DF = S.data.defaults || null, hasShift = !!DF;
   if (hasShift && isNew) { e.weeklyOff = DF.weeklyOff; e.shiftStart = DF.shiftStart; e.shiftEnd = DF.shiftEnd; }
   var ownWo = (e.weeklyOff && e.weeklyOff !== 'None' ? e.weeklyOff : hasShift ? '' : coWo).split(',').map(function (x) { return x.trim(); });
-  var hasNo = hasEmpNo();
+  var hasNo = hasEmpNo(), hasWfh = hasShift && (S.data.employees || []).some(function (x) { return x.wfhDays !== undefined; }), ownWfh = (e.wfhDays || '').split(',');
   var html = '<div class="two"><div><label>Employee ID' + (hasNo ? ' (used to sign in)' : '') + '</label><input id="eId" value="' + esc(e.empId || '') + '"' + (isNew ? '' : ' readonly') + ' placeholder="e.g. 1005"></div>' +
     '<div><label>Name</label><input id="eName" value="' + esc(e.name || '') + '"></div>' +
     (hasNo ? '<div><label>Employee No</label><input id="eNo" maxlength="30" value="' + esc(e.empNo || '') + '" placeholder="e.g. KEM/03"><div class="mut sm">Company employee number, shown on salary slips.</div></div>' +
@@ -2277,6 +2289,10 @@ function editEmployee(e, fill, added) {
       '<div class="hint">Late = check-in after shift start + ' + esc((S.data.settings || {}).LateGraceMinutes || 0) + ' grace minutes. Time beyond the shift length counts towards OT in the register.</div>' +
       '<label>Weekly off</label><div class="chips" id="eWo">' + ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(function (d) {
         return '<button type="button" data-d="' + d + '" class="' + (ownWo.indexOf(d) >= 0 ? 'on' : '') + '">' + d + '</button>'; }).join('') + '</div><div class="hint">Pick none if the employee has no weekly off. Used for attendance, the register, leave days, rating and salary paid days.</div>' : '') +
+    (hasWfh ? '<label>Work from home days</label><div class="chips" id="eWfh">' + WEEKDAYS.slice(1).concat('Sunday').map(function (d) {
+        return '<button type="button" data-d="' + d + '" class="' + (ownWfh.indexOf(d) >= 0 ? 'on' : '') + '">' + d + '</button>'; }).join('') + '</div>' +
+      '<div id="eWfhF"><label>Work from home since</label><input type="date" id="eWfhFrom" style="max-width:220px" value="' + esc(e.wfhFrom || today()) + '"></div>' +
+      '<div class="hint">On these days the employee can check in from home in the staff app. They are working days from the date above, even if the same day is also picked as weekly off: no check-in = absent.</div>' : '') +
     (hasWo && !hasShift ? '<label>Weekly off</label><select id="eWoM" style="max-width:340px"><option value="">Company weekly off (' + esc(coWo || 'none') + ')</option><option value="own"' + (e.weeklyOff && e.weeklyOff !== 'None' ? ' selected' : '') + '>Own weekly off day(s)</option><option value="None"' + (e.weeklyOff === 'None' ? ' selected' : '') + '>No weekly off (works all 7 days)</option></select>' +
       '<div class="chips" id="eWo" style="margin-top:6px">' + ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(function (d) {
         return '<button type="button" data-d="' + d + '" class="' + (ownWo.indexOf(d) >= 0 ? 'on' : '') + '">' + d + '</button>'; }).join('') + '</div><div class="hint">Used for this employee\'s attendance, register, leave days, rating and salary paid days.</div>' : '') +
@@ -2291,6 +2307,11 @@ function editEmployee(e, fill, added) {
         q.shiftStart = val('eSs'); q.shiftEnd = val('eSe');
         if (!q.shiftStart || !q.shiftEnd) throw new Error('Enter the shift start and end times');
         q.weeklyOff = [].map.call($('eWo').querySelectorAll('button.on'), function (x) { return x.dataset.d; }).join(',') || 'None';
+        if (hasWfh) {
+          q.wfhDays = [].map.call($('eWfh').querySelectorAll('button.on'), function (x) { return x.dataset.d; }).join(',');
+          q.wfhFrom = q.wfhDays ? val('eWfhFrom') : '';
+          if (q.wfhDays && !q.wfhFrom) throw new Error('Enter the date work from home starts');
+        }
       } else if (hasWo) {
         var wm = val('eWoM');
         q.weeklyOff = wm === 'own' ? [].map.call($('eWo').querySelectorAll('button.on'), function (x) { return x.dataset.d; }).join(',') : wm;
@@ -2311,6 +2332,11 @@ function editEmployee(e, fill, added) {
     var woShow = function () { $('eWo').style.display = val('eWoM') === 'own' ? '' : 'none'; };
     $('eWoM').onchange = woShow; woShow();
     $('eWo').onclick = function (ev) { var b = ev.target.closest('button'); if (b) b.classList.toggle('on'); };
+  }
+  if (hasWfh) {
+    var wfhShow = function () { $('eWfhF').style.display = $('eWfh').querySelector('button.on') ? '' : 'none'; };
+    $('eWfh').onclick = function (ev) { var b = ev.target.closest('button'); if (b) { b.classList.toggle('on'); wfhShow(); } };
+    wfhShow();
   }
   if ($('eReset')) $('eReset').onclick = function () { api('resetDevice', { empId: e.empId }).then(function (d) { closeModal(); toast(d.message); reload(); }).catch(function (x) { $('mErr').textContent = x.message; }); };
 }
@@ -2536,10 +2562,10 @@ function rateLoad(months) {
 
 /** Turns one employee-day into a rating status (policy section 4.1). */
 function rateDay(d, o, C) {
-  var off = !!C.off[weekdayOf(d.date)] || !!C.hol[d.date];
+  var off = offOn(C, d.date) || !!C.hol[d.date];
   var c = o.code;
   if (o.hl) return o.base === 'A' ? 'AL' : o.base ? 'HL' : o.hl.length > 1 ? 'LL' : '';   // half-day leave: not counted as a half day, late or absence
-  if (c === 'P') return 'P';
+  if (c === 'P' || c === 'WFH') return 'P';
   if (c === 'OD') return 'OD';
   if (c === 'P1/2') return 'H';
   if (c === 'WOP') return 'X';          // extra full day on a weekly off / holiday
@@ -2590,7 +2616,7 @@ function rateEmployee(emp, months, cfg, C, pen, rb) {
     else if (s === 'L') { t.L++; t.leave[o.code] = (t.leave[o.code] || 0) + 1; }
     else if (s === 'A') {
       t.A++; M.A++;
-      var wd = weekdayOf(x.d.date), offNext = function (iso) { return !!C.off[weekdayOf(iso)] || !!C.hol[iso]; };
+      var wd = weekdayOf(x.d.date), offNext = function (iso) { return offOn(C, iso) || !!C.hol[iso]; };
       if (wd === 1 || wd === 6 || offNext(isoAdd(x.d.date, -1)) || offNext(isoAdd(x.d.date, 1))) t.bridging++;
     }
     // presence, punctuality, punches
