@@ -554,7 +554,7 @@ function loadHistory(month) {
 }
 function monthHtml(d) {
   var s = d.summary;
-  var tiles = [[s.present, 'Present'], [s.late, 'Late'], [s.halfDay, 'Half day'], [s.leave, 'Leave'], [s.absent, 'Absent'], [s.hours, 'Hours']];
+  var tiles = [[s.present, 'Present'], [s.late, 'Late'], [s.halfDay, 'Half day'], [s.leave, 'Leave']].concat(s.specialLeave ? [[s.specialLeave, 'Special leave']] : [], [[s.absent, 'Absent'], [s.hours, 'Hours']]);
   var html = '<div class="card"><h3>Summary</h3><div class="tiles">' + tiles.map(function (t) { return '<div class="tile"><b>' + t[0] + '</b><span>' + t[1] + '</span></div>'; }).join('') + '</div>' +
     (s.missingOut ? '<div class="mut sm" style="margin-top:10px">' + s.missingOut + ' day(s) without check-out</div>' : '') + '</div>';
   var rows = d.days.filter(function (x) { return x.kind !== '-' && !(x.kind === 'Weekly Off' && x.date > d.today); }).reverse();
@@ -678,7 +678,7 @@ var SLIPPDF = (function () {
     // Employee pay summary
     color(BROWN); text(L + 10, y - 14, 'EMPLOYEE PAY SUMMARY', 8, true);
     var left = [['Employee Name', s.name], ['Designation', s.designation], ['Date of Joining', ddmmyyyy(s.join)], ['Paid Days', num(s.paidDays)], ['Work Location', meta.workLocation || 'Head Office']];
-    var right = [['Employee No', s.empId], ['Department', s.dept], ['Bank Account No', s.AccountNo], ['LOP Days', num(s.lopDays)], ['UAN', s.UAN], ['PAN', s.PAN]];
+    var right = [['Employee No', s.empId], ['Department', s.dept], ['Bank Account No', s.AccountNo], ['LOP Days', num(s.lopDays)], ['Special Leave', s.extra && s.extra.SpecialLeaveDays ? num(s.extra.SpecialLeaveDays) + ' (paid)' : ''], ['UAN', s.UAN], ['PAN', s.PAN]];
     var half = (R - L) / 2, rh = 16.5, dy = y - 30;
     var det = function (list, x) {
       var yy = dy;
@@ -790,7 +790,7 @@ function openSlip(month) {
     };
     openModal('<h2>Salary slip ' + esc(SLIPPDF.monthName(s.month)) + '</h2>' +
       '<div class="card"><div class="mut sm">Net pay</div><div class="big">' + rs(s.net) + '</div><div class="mut sm">' + esc(SLIPPDF.words(s.net)) + '</div>' +
-      '<div class="mut sm" style="margin-top:8px">Paid days ' + esc(s.paidDays) + ' of ' + esc(s.monthDays) + (s.lopDays ? ' · Loss of pay ' + esc(s.lopDays) + ' days' : '') + '</div></div>' +
+      '<div class="mut sm" style="margin-top:8px">Paid days ' + esc(s.paidDays) + ' of ' + esc(s.monthDays) + (s.lopDays ? ' · Loss of pay ' + esc(s.lopDays) + ' days' : '') + (s.extra && s.extra.SpecialLeaveDays ? ' · Special leave (paid) ' + esc(s.extra.SpecialLeaveDays) + ' days' : '') + '</div></div>' +
       part(m.earnFields, s.earn, 'Earnings', s.gross) + part(m.dedFields, s.ded, 'Deductions', s.totalDeductions) +
       (s.remarks ? '<div class="card sm">' + esc(s.remarks) + '</div>' : '') +
       '<button class="btn" id="slPdf">Download PDF</button><button class="btn ghost" id="slBack">Back</button>');
@@ -1195,7 +1195,8 @@ function adminReport() {
 }
 function drawReport() {
   var d = lastReport, out = $('rOut'); if (!out) return;
-  var short = ['ID', 'Name', 'Dept', 'P', 'Late', 'Half', 'Leave', 'Abs', 'Hol', 'Off', 'No out', 'Hours'];
+  var sh = { 'EmpID': 'ID', 'Department': 'Dept', 'Present': 'P', 'Half Day': 'Half', 'Special Leave': 'Special', 'Absent': 'Abs', 'Holidays': 'Hol', 'Weekly Offs': 'Off', 'Missing Checkout': 'No out', 'Total Hours': 'Hours' };
+  var short = d.head.map(function (h) { return sh[h] || h; });
   out.innerHTML = '<div class="card"><h3>' + MONTHS[+d.month.slice(5) - 1] + ' ' + d.month.slice(0, 4) + (d.partial ? ' (month in progress)' : '') + '</h3>' +
     '<div class="scroll"><table><tr>' + short.filter(function (x, i) { return i !== 0 && i !== 2; }).map(function (h) { return '<th>' + h + '</th>'; }).join('') + '</tr>' +
     d.rows.map(function (r) { return '<tr>' + r.filter(function (x, i) { return i !== 0 && i !== 2; }).map(function (v) { return '<td>' + esc(v) + '</td>'; }).join('') + '</tr>'; }).join('') + '</table></div>' +
