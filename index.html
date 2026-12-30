@@ -139,7 +139,7 @@ th{color:var(--mut);font-weight:600;font-size:12px}
 <script>
 "use strict";
 var N = window.Native || null;
-var S = { token: '', user: null, company: '', tab: 'home', home: null, mode: 'Office', adminTab: 'today', filter: 'All' };
+var S = { token: '', user: null, company: '', tab: 'home', home: null, mode: '', adminTab: 'today', filter: 'All' };
 var $ = function (id) { return document.getElementById(id); };
 
 /* ---------- small helpers ---------- */
@@ -443,6 +443,7 @@ function syncUser(u) {
   if (S.user.role + '|' + !!S.user.canApprove !== before) { setPref('session', JSON.stringify({ token: S.token, user: S.user, company: S.company })); drawNav(); if (!$('nav').querySelector('[data-tab="' + S.tab + '"]')) go(homeTab()); else Array.prototype.forEach.call($('nav').children, function (b) { b.className = b.getAttribute('data-tab') === S.tab ? 'on' : ''; }); }
 }
 function loadHome() { swr('home').then(function (d) { S.home = d; syncUser(d.user); S.company = d.company; $('hCompany').textContent = d.company; if (S.tab === 'home') drawHome(); }, fail); }
+function modeText(m) { return m === 'WFH' ? 'Work from home' : m; }
 function drawHome() {
   var h = S.home, r = h.record, html = pushCard();
   html += '<div class="card"><div class="row"><div class="grow"><div class="mut sm">' + esc(h.day) + '</div><div class="big">' + niceDate(h.date) + '</div></div>' +
@@ -456,16 +457,20 @@ function drawHome() {
   }
   if (!r && h.doneRecord) {
     var d = h.doneRecord;
-    html += '<div class="row"><div class="grow"><b>' + esc(d.place) + '</b><div class="mut sm">' + esc(d.mode) + (showRemarks(d.remarks) ? ' · ' + esc(showRemarks(d.remarks)) : '') + '</div></div>' + tagFor(d.status) + '</div>' +
+    html += '<div class="row"><div class="grow"><b>' + esc(d.place) + '</b><div class="mut sm">' + esc(modeText(d.mode)) + (showRemarks(d.remarks) ? ' · ' + esc(showRemarks(d.remarks)) : '') + '</div></div>' + tagFor(d.status) + '</div>' +
       '<div class="times"><div><b>' + esc(d.inTime) + '</b><span>Check in</span></div><div><b>' + esc(d.outTime) + '</b><span>Check out</span></div><div><b>' + (d.hours ? esc(d.hours) + ' h' : '—') + '</b><span>Worked</span></div></div>' +
       '<div class="mut sm" style="margin-top:10px;text-align:center">Attendance complete for today</div>' +
       '<button class="btn ghost" id="ciAgain" style="margin-top:10px">Checked out by mistake? Check In again</button>';
   } else if (!r) {
     var types = { Office: 0, Site: 0 };
     h.locations.forEach(function (l) { types[l.type]++; });
-    html += '<div class="seg"><button data-m="Office" class="' + (S.mode === 'Office' ? 'on' : '') + '">Office</button><button data-m="Site" class="' + (S.mode === 'Site' ? 'on' : '') + '">Site / Field</button></div>';
-    var opts = h.locations.filter(function (l) { return l.type === S.mode; });
-    if (S.mode === 'Office') {
+    // On a work from home day "Home" is offered and chosen first.
+    var mode = h.wfhToday ? S.mode || 'WFH' : S.mode === 'Site' ? 'Site' : 'Office';
+    html += '<div class="seg">' + (h.wfhToday ? '<button data-m="WFH" class="' + (mode === 'WFH' ? 'on' : '') + '">Home</button>' : '') + '<button data-m="Office" class="' + (mode === 'Office' ? 'on' : '') + '">Office</button><button data-m="Site" class="' + (mode === 'Site' ? 'on' : '') + '">Site / Field</button></div>';
+    var opts = h.locations.filter(function (l) { return l.type === mode; });
+    if (mode === 'WFH') {
+      html += '<div class="mut sm" style="margin-top:10px">Today is your work from home day. You can check in from home.</div>';
+    } else if (mode === 'Office') {
       if (opts.length > 1) html += '<label>Office</label><select id="place"><option value="">Nearest office</option>' + opts.map(function (l) { return '<option>' + esc(l.name) + '</option>'; }).join('') + '</select>';
       else if (!opts.length) html += '<div class="mut sm" style="margin-top:10px">No office location has been set up yet.</div>';
     } else {
@@ -475,7 +480,7 @@ function drawHome() {
     }
     html += '<button class="btn" id="ciBtn">Check In</button><div class="mut sm" style="margin-top:8px;text-align:center">Your GPS location is recorded with the check-in</div>';
   } else {
-    html += '<div class="row"><div class="grow"><b>' + esc(r.place) + '</b><div class="mut sm">' + esc(r.mode) + (showRemarks(r.remarks) ? ' · ' + esc(showRemarks(r.remarks)) : '') + '</div></div>' + tagFor(r.status) + '</div>' +
+    html += '<div class="row"><div class="grow"><b>' + esc(r.place) + '</b><div class="mut sm">' + esc(modeText(r.mode)) + (showRemarks(r.remarks) ? ' · ' + esc(showRemarks(r.remarks)) : '') + '</div></div>' + tagFor(r.status) + '</div>' +
       '<div class="times"><div><b>' + esc(r.inTime) + '</b><span>Check in</span></div><div><b>' + (r.outTime ? esc(r.outTime) : '—') + '</b><span>Check out</span></div><div><b>' + (r.hours ? esc(r.hours) + ' h' : '—') + '</b><span>Worked</span></div></div>';
     if (r.lastOut) html += '<div class="mut sm" style="margin-top:6px;text-align:center">Checked in again after check-out at ' + esc(r.lastOut) + '</div>';
     if (!r.outTime) html += '<button class="btn out" id="coBtn">Check Out</button>';
@@ -500,7 +505,7 @@ function drawHome() {
   var sel = $('place'), other = $('other');
   if (sel && other) { var sync = function () { other.className = sel.value === '__other' ? '' : 'hide'; }; sel.onchange = sync; sync(); }
   if ($('ciBtn')) $('ciBtn').onclick = function () {
-    var data = { mode: S.mode, place: sel ? sel.value : '', otherPlace: other ? other.value.trim() : '' };
+    var data = { mode: mode, place: sel ? sel.value : '', otherPlace: other ? other.value.trim() : '' };
     if (data.place === '__other' && !data.otherPlace) return toast('Enter the site name', true);
     mark('checkIn', data);
   };
