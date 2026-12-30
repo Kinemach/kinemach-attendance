@@ -739,7 +739,7 @@ function empOptions(sel, all) {
   }).join('');
 }
 function stateTag(s) {
-  var c = { 'In': 'ok', 'Checked out': 'info', 'Leave': 'warn', 'Absent': 'bad', 'Not marked': 'bad', 'Off': '' }[s];
+  var c = { 'In': 'ok', 'Checked out': 'info', 'Leave': 'warn', 'Work from home': 'ok', 'Absent': 'bad', 'Not marked': 'bad', 'Off': '' }[s];
   return '<span class="tag ' + (c || '') + '">' + esc(s) + '</span>';
 }
 function statusTag(s) {
@@ -836,7 +836,7 @@ function drawToday(r) {
     var f = UI.filter;
     var rows = r.rows.filter(function (x) {
       if (!matches(UI.q, [x.empId, x.name, x.dept, x.place])) return false;
-      if (f === 'present') return x.inTime; if (f === 'late') return x.status === 'Late'; if (f === 'site') return x.mode === 'Site'; if (f === 'wfh') return x.mode === 'WFH';
+      if (f === 'present') return x.inTime || x.mode === 'WFH'; if (f === 'late') return x.status === 'Late'; if (f === 'site') return x.mode === 'Site'; if (f === 'wfh') return x.mode === 'WFH';
       if (f === 'out') return x.outTime; if (f === 'leave') return x.state === 'Leave'; if (f === 'nm') return x.state === 'Absent' || x.state === 'Not marked';
       return true;
     });
@@ -859,7 +859,7 @@ function drawToday(r) {
         { h: 'Mode', v: function (x) { return x.mode || ''; } },
         { h: 'Place', v: function (x) { return x.place || ''; } },
         { h: 'Remarks', v: function (x) { return showRemarks(x.remarks); }, html: function (x) { return '<span class="sm mut">' + esc(showRemarks(x.remarks)) + '</span>'; } },
-        { h: '', html: function (x) { return (!x.inTime && (x.state === 'Absent' || x.state === 'Not marked') ? '<button class="btn ghost sm" data-mlv="' + esc(x.empId) + '" title="Mark leave for this day">Mark leave</button><button class="btn ghost sm" data-mod="' + esc(x.empId) + '" title="Mark on duty (OD) for this day">Mark OD</button><button class="btn ghost sm" data-mwfh="' + esc(x.empId) + '" title="Mark work from home for this day">Mark WFH</button>' : '') + (x.state === 'Leave' || x.leave ? '<button class="btn ghost sm" data-elv="' + esc(x.empId) + '" title="Change or cancel this leave">Edit leave</button>' : '') + (x.state === 'Off' && !x.inTime ? '' : '<button class="btn ghost sm" data-edit="' + esc(x.empId) + '">' + (x.inTime ? 'Edit' : 'Add') + '</button>'); }, cls: 'act' }
+        { h: '', html: function (x) { return (!x.inTime && (x.state === 'Absent' || x.state === 'Not marked') ? '<button class="btn ghost sm" data-mlv="' + esc(x.empId) + '" title="Mark leave for this day">Mark leave</button><button class="btn ghost sm" data-mod="' + esc(x.empId) + '" title="Mark on duty (OD) for this day">Mark OD</button><button class="btn ghost sm" data-mwfh="' + esc(x.empId) + '" title="Mark work from home for this day">Mark WFH</button>' : '') + (x.state === 'Work from home' && !x.leave ? '<button class="btn ghost sm" data-mlv="' + esc(x.empId) + '" title="Mark leave for this day">Mark leave</button>' : '') + (x.state === 'Leave' || x.leave ? '<button class="btn ghost sm" data-elv="' + esc(x.empId) + '" title="Change or cancel this leave">Edit leave</button>' : '') + (x.state === 'Off' && !x.inTime ? '' : '<button class="btn ghost sm" data-edit="' + esc(x.empId) + '">' + (x.inTime ? 'Edit' : 'Add') + '</button>'); }, cls: 'act' }
       ], rows, 'No employees match');
     $('view').innerHTML = html;
     $('tDate').onchange = function () { if (this.value) { UI.date = this.value; RENDER.today(); } };
@@ -1069,7 +1069,8 @@ function dayInfo(d, C, R) {
       o.ot = extra; o.basic = o.work - extra;
       if (R.foodAmount && extra > 0) o.food = R.foodAmount;
     }
-  } else if (d.kind === 'Holiday') { o.code = 'HD'; o.fill = '00B050'; }
+  } else if (d.mode === 'WFH') { o.code = 'WFH'; }   // work from home day without a check-in
+  else if (d.kind === 'Holiday') { o.code = 'HD'; o.fill = '00B050'; }
   else if (d.kind === 'Weekly Off') { o.code = 'WO'; o.fill = 'F8CBAD'; }
   else if (d.kind === 'Leave') { o.code = leaveCode(d.note); o.fill = o.code === 'LOP' ? 'FF9999' : '92D050'; }
   else if (d.kind === 'Absent') { o.code = 'A'; o.fill = 'FF0000'; }
@@ -1077,7 +1078,7 @@ function dayInfo(d, C, R) {
   // Half-day leave: P/CL = half day worked and half day Casual Leave, A/CL = the other half absent, /CL = other half still to come.
   if (d.half) {
     o.hl = d.half.map(function (h) { return leaveCode(h.type); });
-    o.base = d.inTime ? (R.siteIsOD && d.mode === 'Site' ? 'OD' : 'P') : d.kind === 'Absent' ? 'A' : '';
+    o.base = d.inTime || d.mode === 'WFH' ? (R.siteIsOD && d.mode === 'Site' ? 'OD' : 'P') : d.kind === 'Absent' ? 'A' : '';
     o.code = o.hl.length > 1 ? (o.hl[0] === o.hl[1] ? o.hl[0] : o.hl.join('/')) : o.base + '/' + o.hl[0];
     o.fill = o.base === 'A' ? 'FF9999' : 'FFFF00';
   }
@@ -2302,7 +2303,7 @@ function editEmployee(e, fill, added) {
     (hasWfh ? '<label>Work from home days</label><div class="chips" id="eWfh">' + WEEKDAYS.slice(1).concat('Sunday').map(function (d) {
         return '<button type="button" data-d="' + d + '" class="' + (ownWfh.indexOf(d) >= 0 ? 'on' : '') + '">' + d + '</button>'; }).join('') + '</div>' +
       '<div id="eWfhF"><label>Work from home since</label><input type="date" id="eWfhFrom" style="max-width:220px" value="' + esc(e.wfhFrom || today()) + '"></div>' +
-      '<div class="hint">On these days the employee can check in from home in the staff app. They are working days from the date above, even if the same day is also picked as weekly off: no check-in = absent.</div>' : '') +
+      '<div class="hint">Counted as present from the date above and shown as WFH, without a check-in, even if the same day is also picked as weekly off. If they did not work, mark leave for that day. They can still check in from home in the staff app; then their times are used.</div>' : '') +
     (hasWo && !hasShift ? '<label>Weekly off</label><select id="eWoM" style="max-width:340px"><option value="">Company weekly off (' + esc(coWo || 'none') + ')</option><option value="own"' + (e.weeklyOff && e.weeklyOff !== 'None' ? ' selected' : '') + '>Own weekly off day(s)</option><option value="None"' + (e.weeklyOff === 'None' ? ' selected' : '') + '>No weekly off (works all 7 days)</option></select>' +
       '<div class="chips" id="eWo" style="margin-top:6px">' + ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(function (d) {
         return '<button type="button" data-d="' + d + '" class="' + (ownWo.indexOf(d) >= 0 ? 'on' : '') + '">' + d + '</button>'; }).join('') + '</div><div class="hint">Used for this employee\'s attendance, register, leave days, rating and salary paid days.</div>' : '') +
@@ -2633,7 +2634,7 @@ function rateEmployee(emp, months, cfg, C, pen, rb) {
     var presentW = s === 'P' || s === 'X' ? 1 : s === 'XH' ? 0.5 : 0;
     t.present += presentW;
     var checkLate = s === 'P' || s === 'X' || (s === 'OD' && cfg.odLate);
-    if (presentW || (s === 'OD' && cfg.odLate)) {
+    if ((presentW && !(o.code === 'WFH' && a < 0)) || (s === 'OD' && cfg.odLate)) {   // a work from home day needs no punches
       t.missDen += s === 'OD' ? 1 : presentW;
       var missing = a >= missAfter || (!hasOut && past);
       if (missing) t.missed += s === 'OD' ? 1 : presentW;

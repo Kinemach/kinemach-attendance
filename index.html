@@ -178,7 +178,7 @@ function toast(msg, err) {
 }
 function busy(on, text) { $('busyTx').textContent = text || 'Please wait…'; $('busy').className = on ? '' : 'hide'; }
 function tagFor(kind) {
-  var c = { 'Present': 'ok', 'In': 'ok', 'Checked out': 'ok', 'Approved': 'ok', 'Late': 'warn', 'Half Day': 'warn', 'Pending': 'warn', 'Not marked': 'warn',
+  var c = { 'Present': 'ok', 'In': 'ok', 'Work from home': 'ok', 'Checked out': 'ok', 'Approved': 'ok', 'Late': 'warn', 'Half Day': 'warn', 'Pending': 'warn', 'Not marked': 'warn',
     'Absent': 'bad', 'Rejected': 'bad', 'Leave': 'info', 'Holiday': 'info' }[kind] || '';
   return '<span class="tag ' + c + '">' + esc(kind) + '</span>';
 }
@@ -469,7 +469,7 @@ function drawHome() {
     html += '<div class="seg">' + (h.wfhToday ? '<button data-m="WFH" class="' + (mode === 'WFH' ? 'on' : '') + '">Home</button>' : '') + '<button data-m="Office" class="' + (mode === 'Office' ? 'on' : '') + '">Office</button><button data-m="Site" class="' + (mode === 'Site' ? 'on' : '') + '">Site / Field</button></div>';
     var opts = h.locations.filter(function (l) { return l.type === mode; });
     if (mode === 'WFH') {
-      html += '<div class="mut sm" style="margin-top:10px">Today is your work from home day. You can check in from home.</div>';
+      html += '<div class="mut sm" style="margin-top:10px">Today is your work from home day. You are counted as present; check-in is not needed.</div>';
     } else if (mode === 'Office') {
       if (opts.length > 1) html += '<label>Office</label><select id="place"><option value="">Nearest office</option>' + opts.map(function (l) { return '<option>' + esc(l.name) + '</option>'; }).join('') + '</select>';
       else if (!opts.length) html += '<div class="mut sm" style="margin-top:10px">No office location has been set up yet.</div>';
@@ -908,7 +908,7 @@ function adminToday(date) {
     var tiles = [[c.present, 'Present', 'Present'], [c.notMarked, d.date === d.today ? 'Not marked' : 'Absent', 'Not marked'], [c.leave, 'On leave', 'Leave'], [c.late, 'Late', 'Late'], [c.onSite, 'On site', 'On site'], [c.checkedOut, 'Checked out', 'Checked out']];
     var filters = ['All', 'Present', 'Not marked', 'Leave', 'Late', 'On site', 'Checked out'];
     if (filters.indexOf(S.filter) < 0) S.filter = 'All';
-    var present = function (r) { return r.state === 'In' || r.state === 'Checked out'; };
+    var present = function (r) { return r.state === 'In' || r.state === 'Checked out' || r.state === 'Work from home'; };
     var rows = byName(d.rows.slice()).filter(function (r) {
       if (S.filter === 'Present') return present(r);
       if (S.filter === 'Not marked') return r.state === 'Not marked' || r.state === 'Absent';
