@@ -858,7 +858,8 @@ function applyForm(d) {
     $('lvDatesW').className = isOpt() ? 'hide' : '';
     $('lvToW').className = ses() ? 'hide' : '';
     $('lvFromL').textContent = ses() ? 'Date' : 'From';
-    $('lvReasonL').textContent = isOpt() ? 'Note (optional)' : 'Reason';
+    // Special Leave: paid medical leave for a medical case during work, for the rest days the doctor advised.
+    $('lvReasonL').textContent = isOpt() ? 'Note (optional)' : /^special\b/i.test($('lvType').value) ? 'What happened at work, and rest days advised by the doctor' : 'Reason';
     $('lvSend').disabled = isOpt() && !hols.length;
   };
   $('lvType').onchange = show; if ($('lvSes')) $('lvSes').onchange = show;
